@@ -41,8 +41,8 @@ test('completed questionnaire survives separately from an active session',()=>{
   assert.equal(restored.completed.id,completed.id);assert.equal(restored.completed.durationMs,123000);
 });
 test('duration estimate includes exactly the configured rests, and labels measured time',()=>{
-  assert.equal(estimatedSeconds(defaults),1090);
-  assert.equal(estimatedSeconds({...defaults,rest:0}),970);
+  assert.equal(estimatedSeconds(defaults),1154);
+  assert.equal(estimatedSeconds({...defaults,rest:0}),1034);
   assert.equal(estimatedSeconds({...defaults,rounds:2})-estimatedSeconds({...defaults,rounds:2,rest:0}),210);
   assert.equal(formatDuration(0),'0 s');assert.equal(formatDuration(124999),'2 min 4 s');
 });
@@ -93,11 +93,22 @@ test('selected exercise drafts restore only their own sets and exact timer posit
     assert.throws(()=>restoreDraft(JSON.stringify({...raw,session:{...raw.session,exerciseIds:selection}})));
   }
   assert.throws(()=>restoreDraft(JSON.stringify({...raw,session:{...raw.session,index:2}})));
-  assert.equal(estimatedSeconds(defaults,[]),0);assert.equal(estimatedSeconds(defaults,[2]),46);
+  assert.equal(estimatedSeconds(defaults,[]),0);assert.equal(estimatedSeconds(defaults,[2]),53);
 });
 
 test('skipped exercise IDs survive draft recovery and must refer only to earlier exercises',()=>{
   const raw={version:1,session:{settings:{...defaults},exerciseIds:[0,1],skippedExerciseIds:[0],index:3,rep:1,phase:'ready',started:'2026-11-04T12:00:00Z'},remaining:0,duration:0,elapsedMs:5000};
   const restored=restoreDraft(JSON.stringify(raw));assert.deepEqual(restored.session.skippedExerciseIds,[0]);assert.equal(restored.session.steps[restored.session.index].ei,1);
   for(const skipped of [[0,0],[1],[8],['0'],'0'])assert.throws(()=>restoreDraft(JSON.stringify({...raw,session:{...raw.session,skippedExerciseIds:skipped}})));
+});
+
+test('exercise-end drafts and five-second preparations restore exact remaining time',()=>{
+  const settings={...defaults};
+  const raw={version:1,session:{settings,index:2,rep:10,phase:'exerciseEnd',started:'2026-11-04T12:00:00Z'},duration:3,remaining:2300,elapsedMs:100000};
+  const end=restoreDraft(JSON.stringify(raw));assert.equal(end.remaining,2300);assert.equal(end.session.phase,'exerciseEnd');
+  assert.throws(()=>restoreDraft(JSON.stringify({...raw,session:{...raw.session,index:0}})));
+  raw.session.index=3;raw.session.phase='transition';raw.session.nextPhase='hold';raw.duration=5;raw.remaining=4200;
+  assert.equal(restoreDraft(JSON.stringify(raw)).remaining,4200);
+  raw.remaining=5001;assert.throws(()=>restoreDraft(JSON.stringify(raw)));
+  raw.duration=1;raw.remaining=700;assert.equal(restoreDraft(JSON.stringify(raw)).remaining,700);
 });

@@ -15,6 +15,10 @@ export function validExerciseOrder(value){
   return valid?[...value]:exercises.map((_,i)=>i);
 }
 export function validSettings(s={}){const o={...defaults,order:validExerciseOrder(s.order)};for(const [k,lo,hi] of [['stretch',45,60],['reps',10,15],['lower',3,5],['rounds',1,2],['rest',0,120],['squatSeconds',0,60]]){if(Number.isFinite(+s[k]))o[k]=Math.min(hi,Math.max(lo,Math.round(+s[k])))}for(const k of ['sound','both'])if(typeof s[k]==='boolean')o[k]=s[k];return o}
+export function preparationSeconds(phase,settings){
+  const seconds=phase==='hold'?settings.stretch:phase==='squat'?settings.squatSeconds:phase==='down'?settings.lower:phase==='up'?1:0;
+  return seconds>30?5:1;
+}
 export function signature(s){return [s.stretch,s.reps,s.lower,s.rounds].join('-')}
 export function plan(s,selection=null){
   if(selection!==null&&(!Array.isArray(selection)||selection.length>exercises.length||new Set(selection).size!==selection.length||selection.some(ei=>!Number.isInteger(ei)||ei<0||ei>=exercises.length)))throw Error('Felaktigt övningsval.');
@@ -34,7 +38,7 @@ export function dailyExerciseProgress(state,{active=null,completed=null,today=da
   if(state.history.some(record=>record.day===today)||completed?.day===today){
     exercises.forEach((_,ei)=>done.add(ei));
   }else if(active&&dayKey(new Date(active.started))===today){
-    const boundary=active.index+(active.phase==='done'?1:0);
+    const boundary=active.index+(['done','exerciseEnd'].includes(active.phase)?1:0);
     const skipped=new Set(Array.isArray(active.skippedExerciseIds)?active.skippedExerciseIds:[]);
     active.steps.forEach((step,index)=>{
       if(!skipped.has(step.ei)&&index<boundary&&!active.steps.slice(index+1).some(next=>next.ei===step.ei))done.add(step.ei);

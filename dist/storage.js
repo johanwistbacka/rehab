@@ -1,7 +1,7 @@
-import {defaults, validSettings, signature, plan, dayKey} from './model.js';
+import {defaults, validSettings, signature, plan, dayKey, preparationSeconds} from './model.js';
 
 const feelings = ['good', 'hard', 'pain'];
-const timedPhases = ['up', 'down', 'hold', 'rest', 'squat', 'transition'];
+const timedPhases = ['up', 'down', 'hold', 'rest', 'squat', 'exerciseEnd', 'transition'];
 const validDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   validDate(value + 'T12:00:00') && dayKey(new Date(value + 'T12:00:00')) === value;
@@ -79,11 +79,14 @@ export function restoreDraft(text) {
     if(!Array.isArray(skipped)||new Set(skipped).size!==skipped.length||skipped.some(ei=>!Number.isInteger(ei)||!steps.some(step=>step.ei===ei)||steps.findLastIndex(step=>step.ei===ei)>=raw.index))throw Error('Felaktiga överhoppade övningar.');
   }
   const step = steps[raw.index];
-  const phases = ['ready', 'done', 'rest', 'transition', ...(step.kind === 'heel' ? ['up', 'down'] : step.kind === 'stretch' ? ['hold'] : settings.squatSeconds>0?['squat']:['manual'])];
+  const phases = ['ready', 'done', 'rest', 'exerciseEnd', 'transition', ...(step.kind === 'heel' ? ['up', 'down'] : step.kind === 'stretch' ? ['hold'] : settings.squatSeconds>0?['squat']:['manual'])];
+  if(raw.phase==='exerciseEnd'&&steps[raw.index+1]?.ei===step.ei)throw Error('Övningen är inte klar.');
   if (!phases.includes(raw.phase)) throw Error('Felaktig passfas.');
   if (raw.phase === 'transition' && !(step.kind === 'heel' ? ['up','down'] : step.kind === 'stretch' ? ['hold'] : settings.squatSeconds>0?['squat']:['manual']).includes(raw.nextPhase)) throw Error('Felaktigt nästa steg.');
   if (timedPhases.includes(raw.phase)) {
-    const expected = ['up', 'transition'].includes(raw.phase) ? 1 : raw.phase === 'down' ? settings.lower : raw.phase === 'hold' ? settings.stretch : raw.phase === 'squat' ? settings.squatSeconds : settings.rest;
+    let expected = raw.phase==='exerciseEnd'?3:raw.phase==='transition'?preparationSeconds(raw.nextPhase,settings):raw.phase==='up'?1 : raw.phase === 'down' ? settings.lower : raw.phase === 'hold' ? settings.stretch : raw.phase === 'squat' ? settings.squatSeconds : settings.rest;
+    // Preserve an already-running one-second transition from older app versions.
+    if(raw.phase==='transition'&&expected===5&&value.duration===1)expected=1;
     if (value.duration !== expected || !nonnegative(value.remaining) || value.remaining > expected * 1000) throw Error('Felaktig timer.');
   }
   return {session: {settings, steps, ...(raw.skippedExerciseIds===undefined?{}:{skippedExerciseIds:[...raw.skippedExerciseIds]}), ...(raw.exerciseIds===undefined?{}:{exerciseIds:[...raw.exerciseIds]}), index: raw.index, rep: raw.rep, phase: raw.phase, ...(raw.phase === 'transition' ? {nextPhase: raw.nextPhase} : {}), started: raw.started},
@@ -93,8 +96,9 @@ export function restoreDraft(text) {
 export function estimatedSeconds(settings,selection=null) {
   const steps = plan(settings,selection);
   return steps.reduce((total, step, index) => total +
-    (step.kind === 'stretch' ? step.seconds + 1 : step.kind === 'heel' ? step.reps * (1 + step.lower + 2) : step.reps * (1 + step.squatSeconds)) +
-    (index > 0 && steps[index - 1].ei === step.ei && steps[index - 1].set !== step.set ? settings.rest : 0), 0);
+    (step.kind === 'stretch' ? step.seconds + preparationSeconds('hold',settings) : step.kind === 'heel' ? step.reps * (1 + step.lower + 2) : step.reps * (preparationSeconds('squat',settings) + step.squatSeconds)) +
+    (index > 0 && steps[index - 1].ei === step.ei && steps[index - 1].set !== step.set ? settings.rest : 0) +
+    (steps[index+1]?.ei!==step.ei?3:0), 0);
 }
 
 export function formatDuration(ms) {

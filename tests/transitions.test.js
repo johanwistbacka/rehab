@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {defaults,plan} from '../dist/model.js';
+import {defaults,plan,preparationSeconds} from '../dist/model.js';
 
 // Exercise the app's timer functions with a controlled clock, without real waits.
 const source=readFileSync(new URL('../dist/app.js',import.meta.url),'utf8');
@@ -10,7 +10,7 @@ const timerCode=source.slice(source.indexOf('function begin('),source.indexOf("d
 function boot(index=0){
   let now=0;
   const session={settings:{...defaults},steps:plan(defaults),index,rep:1,phase:'ready'};
-  const ctx=vm.createContext({session,remaining:0,duration:0,deadline:0,running:false,lastSecond:-1,timer:null,passPaused:false,soundAction:0,audioPreparing:false,
+  const ctx=vm.createContext({preparationSeconds,session,remaining:0,duration:0,deadline:0,running:false,lastSecond:-1,timer:null,passPaused:false,soundAction:0,audioPreparing:false,
     performance:{now:()=>now},setInterval:()=>1,clearInterval(){},startClock(){},stopClock(){},cancelSoundTest(){},release(){},
     persistDraft(){},rememberCompletedExercises(){},renderSession(){},beep(){},step:()=>session.steps[session.index],
     $:()=>({style:{setProperty(){}},textContent:''}),window:{scrollTo(){}},
@@ -30,12 +30,12 @@ test('heel raises get a full preparation second before each movement without sho
   assert.equal(c.session.phase,'rest');assert.equal(c.session.index,1);assert.equal(c.duration,defaults.rest);
   advance(defaults.rest*1000);assert.equal(c.session.phase,'transition');assert.equal(c.session.nextPhase,'up');
 });
-test('all six stretch exercises prepare for one second and retain their complete hold time',()=>{
+test('all six stretch exercises prepare for five seconds and retain their complete hold time',()=>{
   const steps=plan(defaults);
   for(let ei=1;ei<=6;ei++){
     const {ctx:c,advance}=boot(steps.findLastIndex(s=>s.ei===ei));c.begin('hold',defaults.stretch);
-    advance(999);assert.equal(c.session.phase,'transition');advance(1);assert.equal(c.session.phase,'hold');
-    advance(defaults.stretch*1000-1);assert.equal(c.session.phase,'hold');advance(1);assert.equal(c.session.phase,'done');
+    advance(4999);assert.equal(c.session.phase,'transition');advance(1);assert.equal(c.session.phase,'hold');
+    advance(defaults.stretch*1000-1);assert.equal(c.session.phase,'hold');advance(1);assert.equal(c.session.phase,'exerciseEnd');
   }
 });
 test('a preparation pause resumes its remaining fraction instead of skipping or restarting it',()=>{
@@ -60,14 +60,28 @@ test('all squat sets and rests run automatically, then wait for one next-exercis
     }
     if(set<3){assert.equal(c.session.phase,'rest');advance(30000);assert.equal(c.session.phase,'transition')}
   }
-  assert.equal(c.session.phase,'done');assert.equal(c.running,false);
+  assert.equal(c.session.phase,'exerciseEnd');assert.equal(c.running,true);advance(3000);assert.equal(c.session.phase,'done');assert.equal(c.running,false);
 });
 test('side changes and set changes with zero rest start the next part automatically',()=>{
   const steps=plan(defaults),index=steps.findIndex(s=>s.ei===1),{ctx:c,advance}=boot(index);
-  c.begin('hold');advance(1000);advance(45000);
+  c.begin('hold');advance(5000);advance(45000);
   assert.equal(c.session.index,index+1);assert.equal(c.session.phase,'transition');
-  advance(1000);assert.equal(c.session.phase,'hold');advance(45000);assert.equal(c.session.phase,'done');
+  advance(5000);assert.equal(c.session.phase,'hold');advance(45000);assert.equal(c.session.phase,'exerciseEnd');
   const noRest=boot();noRest.ctx.session.settings.rest=0;noRest.ctx.begin('up');
   for(let i=0;i<10;i++){noRest.advance(1000);noRest.advance(1000);noRest.advance(1000);noRest.advance(3000)}
   assert.equal(noRest.ctx.session.index,1);assert.equal(noRest.ctx.session.phase,'transition');
+});
+
+test('exercise end lasts exactly three seconds then previews the next exercise without starting',()=>{
+  const {ctx:c,advance}=boot(2);c.begin('up');
+  for(let i=0;i<10;i++){advance(1000);advance(1000);advance(1000);advance(3000)}
+  assert.equal(c.session.phase,'exerciseEnd');assert.equal(c.duration,3);assert.equal(c.session.index,2);
+  advance(2999);assert.equal(c.session.index,2);advance(1);assert.equal(c.session.index,3);
+  assert.equal(c.session.phase,'ready');assert.equal(c.running,false);advance(60000);assert.equal(c.session.phase,'ready');
+  c.startCurrentPart();assert.equal(c.duration,5);advance(5000);assert.equal(c.session.phase,'hold');assert.equal(c.duration,45);
+});
+test('a paused five-second preparation resumes exactly its remaining portion',()=>{
+  const {ctx:c,advance}=boot(3);c.begin('hold');advance(2500);c.pause();assert.equal(c.remaining,2500);
+  advance(60000);assert.equal(c.session.phase,'transition');c.resume();advance(2499);assert.equal(c.session.phase,'transition');
+  advance(1);assert.equal(c.session.phase,'hold');assert.equal(c.duration,45);
 });

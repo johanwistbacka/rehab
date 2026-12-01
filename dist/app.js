@@ -1,4 +1,4 @@
-import {defaults,exercises,dayKey,validSettings,signature,plan,proposal,eligible,fresh,dailyExerciseProgress,validExerciseOrder,remainingExerciseIds} from './model.js';
+import {defaults,exercises,dayKey,validSettings,signature,plan,proposal,eligible,fresh,dailyExerciseProgress,validExerciseOrder,remainingExerciseIds,preparationSeconds} from './model.js';
 import {parseBackup,mergeHistory,restoreDraft,estimatedSeconds,formatDuration} from './storage.js';
 import {SoundPlayer} from './sound.js';
 import {BadgeController} from './badge.js';
@@ -170,7 +170,7 @@ function bindTrainingSettings(){
     if(!reset)form.querySelector(`[data-order-exercise="${ei}"] .order-name`)?.focus({preventScroll:true});
   });
 }
-function settings(){const s=state.settings;return heading('Ditt upplägg','Gör det till ditt.','Justera inom intervallen från ditt program.')+`<form id="settings-form" class="card">${[['stretch','Stretchtid (sekunder)',45,60],['reps','Repetitioner per set · 3 set',10,15],['lower','Sänkning i tåhävning (sekunder)',3,5],['rounds','Omgångar där PDF:en anger 1–2',1,2],['rest','Vila mellan set (sekunder)',0,120],['squatSeconds','Tid per knäböj (sekunder)',1,60]].map(([k,l,min,max])=>`<label><span>${l}</span><input name="${k}" type="number" min="${min}" max="${max}" step="1" value="${s[k]}" required></label>${k==='rest'?restPresets(s.rest)+'<p class="note">Vilan gäller mellan set och omgångar i samma övning. Nästa set och sidbyten går automatiskt. Du kan välja 0–120 sekunder.</p>':''}`).join('')}<p class="note">Knäböj: 10 sekunder per repetition som standard. Välj 1–60 sekunder. Förberedelsesekunden tillkommer. Tiden är ett appval och gäller nästa pass.</p><label class="check"><span>Ljud som stöd</span><input name="sound" type="checkbox" ${s.sound?'checked':''}></label>${soundControls(false)}<label class="check"><span>Båda sidor för ensidiga övningar</span><input name="both" type="checkbox" ${s.both?'checked':''}></label><p class="note">Vadstretch med rakt ben görs alltid på båda sidor enligt PDF:en. Sidval för övriga övningar och 30 sekunders standardvila är appval; anpassa efter fysioterapeutens råd.</p>${orderControls(s.order)}${button('save-settings','Spara mitt upplägg','primary')}<p id="settings-saved" role="status" class="note"></p></form>${badgePanel()}<section class="card"><h2>På mobilen</h2><p>Lägg sidan på hemskärmen via webbläsarens meny. Håll appen synlig under passet. Om du lämnar den pausas passet och du fortsätter själv när du kommer tillbaka. Påbörjade pass sparas automatiskt på den här enheten, även om du laddar om sidan.</p><p class="note">Använd Testa ljud före passet. Om provet är tyst, kontrollera telefonens medievolym och vald ljudutgång, till exempel hörlurar. Ljud hörs varje sekund under rörelse, hålläge och vila. Upp har ett ljust pip, sänkning ett lägre, hålläge ett mjukt mellanläge och vila ett mörkt pip. Två toner markerar att en del eller vilan är klar.</p></section>`}
+function settings(){const s=state.settings;return heading('Ditt upplägg','Gör det till ditt.','Justera inom intervallen från ditt program.')+`<form id="settings-form" class="card">${[['stretch','Stretchtid (sekunder)',45,60],['reps','Repetitioner per set · 3 set',10,15],['lower','Sänkning i tåhävning (sekunder)',3,5],['rounds','Omgångar där PDF:en anger 1–2',1,2],['rest','Vila mellan set (sekunder)',0,120],['squatSeconds','Tid per knäböj (sekunder)',1,60]].map(([k,l,min,max])=>`<label><span>${l}</span><input name="${k}" type="number" min="${min}" max="${max}" step="1" value="${s[k]}" required></label>${k==='rest'?restPresets(s.rest)+'<p class="note">Vilan gäller mellan set och omgångar i samma övning. Nästa set och sidbyten går automatiskt. Du kan välja 0–120 sekunder.</p>':''}`).join('')}<p class="note">Knäböj: 10 sekunder per repetition som standard. Välj 1–60 sekunder. Förberedelsepausen är 5 sekunder inför moment längre än 30 sekunder, annars 1 sekund. Tiden är ett appval och gäller nästa pass.</p><label class="check"><span>Ljud som stöd</span><input name="sound" type="checkbox" ${s.sound?'checked':''}></label>${soundControls(false)}<label class="check"><span>Båda sidor för ensidiga övningar</span><input name="both" type="checkbox" ${s.both?'checked':''}></label><p class="note">Vadstretch med rakt ben görs alltid på båda sidor enligt PDF:en. Sidval för övriga övningar och 30 sekunders standardvila är appval; anpassa efter fysioterapeutens råd.</p>${orderControls(s.order)}${button('save-settings','Spara mitt upplägg','primary')}<p id="settings-saved" role="status" class="note"></p></form>${badgePanel()}<section class="card"><h2>På mobilen</h2><p>Lägg sidan på hemskärmen via webbläsarens meny. Håll appen synlig under passet. Om du lämnar den pausas passet och du fortsätter själv när du kommer tillbaka. Påbörjade pass sparas automatiskt på den här enheten, även om du laddar om sidan.</p><p class="note">Använd Testa ljud före passet. Om provet är tyst, kontrollera telefonens medievolym och vald ljudutgång, till exempel hörlurar. Ljud hörs varje sekund under rörelse, hålläge och vila. Upp har ett ljust pip, sänkning ett lägre, hålläge ett mjukt mellanläge och vila ett mörkt pip. Två toner markerar att en del eller vilan är klar.</p></section>`}
 function render(view=location.hash.slice(1)||'home',focus=false){if(completed&&!session)view='complete';if(view==='complete'&&!completed)view='home';if(session){renderSession();return}app.classList.remove('session-view');current=['home','program','progress','settings','follow','complete'].includes(view)?view:'home';$('#nav').hidden=false;app.innerHTML=current==='program'?program():current==='progress'?progress():current==='settings'?settings():current==='follow'?follow():current==='complete'?complete():home();$('#nav').querySelectorAll('a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});bind();if(focus)app.querySelector('h1')?.focus()}
 function follow(){const x=pending().at(-1);return heading('Uppföljning',x?'Hur kändes dagen efter?':'Alla pass är uppföljda.',x?`Passet ${dateLabel(x.day)}. Ditt svar hjälper dig att bedöma nästa steg.`:'')+(x?choices('next'):'<a href="#home" class="button">Till hem</a>')}
 function choices(prefix){return `<div class="choices">${button(prefix+'-good','Kändes bra')}${button(prefix+'-hard','Trött eller ansträngd')}${button(prefix+'-pain','Besvär eller mer ont')}</div><p class="note divider">Vid besvär föreslår appen ingen ökning. Anpassa träningen och kontakta din fysioterapeut om du är osäker på hur du ska fortsätta.</p>`}
@@ -319,10 +319,10 @@ function renderSession(){
   preloadPoses();
   $('#nav').hidden=true;app.classList.add('session-view');
   const displayPhase=session.phase==='transition'?session.nextPhase:session.phase;
-  const phase=passPaused?'Pausat':{ready:'Gör dig redo',up:'Upp',down:'Sänk långsamt',hold:'Håll kvar',manual:'Ditt eget tempo',squat:'En hel knäböj',rest:'Vila',done:'Övningen är klar'}[displayPhase];
+  const phase=passPaused?'Pausat':{ready:'Gör dig redo',up:'Upp',down:'Sänk långsamt',hold:'Håll kvar',manual:'Ditt eget tempo',squat:'En hel knäböj',rest:'Vila',exerciseEnd:'Övning slut',done:'Övning slut'}[displayPhase];
   const skipped=session.skippedExerciseIds??[];
-  const finished=session.steps.slice(0,session.index+(session.phase==='done'?1:0)).filter(t=>!skipped.includes(t.ei)).length;
-  const exerciseDone=session.phase==='done'&&next?.ei!==t.ei;
+  const finished=session.steps.slice(0,session.index+(['done','exerciseEnd'].includes(session.phase)?1:0)).filter(t=>!skipped.includes(t.ei)).length;
+  const exerciseDone=['done','exerciseEnd'].includes(session.phase)&&next?.ei!==t.ei;
   app.innerHTML=heading(`Övning ${[...new Set(session.steps.map(s=>s.ei))].indexOf(t.ei)+1} av ${new Set(session.steps.map(s=>s.ei)).size}`,e.name)+dailyCounter()+`
     <div class="row wrap"><span class="pill">${t.side?t.side+' · ':''}${t.kind==='stretch'?`Omgång ${t.set} av ${t.sets}`:`Set ${t.set} av ${t.sets}`}</span><span class="note">Del ${session.index+1} av ${session.steps.length}</span></div>
     <div class="progressbar" role="progressbar" aria-label="Passets framsteg" aria-valuemin="0" aria-valuemax="${session.steps.length}" aria-valuenow="${finished}"><i style="width:${100*finished/session.steps.length}%"></i></div>
@@ -336,16 +336,16 @@ function renderSession(){
     ${imageDialog()}`;
   bindSession();paint();iconBadge.sync(dailyProgress().remaining);
 }
-function controls(){if(passPaused)return button('resume-pass','Fortsätt passet','primary');if(session.phase==='ready')return button('go','Starta övningen','primary');if(session.phase==='done')return button('next',session.index===session.steps.length-1?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):'Starta nästa övning','primary');if(session.phase==='manual')return `${button('rep',`Klar med repetition ${session.rep}`,'primary')}<p class="note">Tryck efter varje knäböj. Ingen tid är föreskriven i PDF:en.</p>`;return button('pause',running?'Pausa':'Fortsätt','primary')}
+function controls(){if(passPaused)return button('resume-pass','Fortsätt passet','primary');if(session.phase==='ready')return button('go','Starta övningen','primary');if(session.phase==='done')return button('next',session.index===session.steps.length-1?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):'Visa nästa övning','primary');if(session.phase==='manual')return `${button('rep',`Klar med repetition ${session.rep}`,'primary')}<p class="note">Tryck efter varje knäböj. Ingen tid är föreskriven i PDF:en.</p>`;return button('pause',running?'Pausa':'Fortsätt','primary')}
 function bindSession(){
   bindImages();bindSoundControls();const on=(id,f)=>{if($('#'+id))$('#'+id).onclick=f};
   on('pause-break',pause);
   on('skip-exercise',skipExercise);
-  on('resume-pass',()=>runWithSound(()=>{passPaused=false;wake();startClock();if(['up','down','hold','rest','squat','transition'].includes(session.phase))resume();else if(session.phase==='ready')startCurrentPart();else if(session.phase==='done')nextPart();else{persistDraft();renderSession()}}));
+  on('resume-pass',()=>runWithSound(()=>{passPaused=false;wake();startClock();if(['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase))resume();else if(session.phase==='ready')startCurrentPart();else if(session.phase==='done'&&session.steps[session.index+1]?.ei!==step().ei&&session.steps[session.index+1])finishExerciseEnd();else if(session.phase==='done')nextPart();else{persistDraft();renderSession()}}));
   on('go',()=>runWithSound(()=>{wake();startCurrentPart()}));
   on('pause',()=>{if(running)pause();else return runWithSound(()=>{wake();resume()})});
   on('rep',()=>runWithSound(()=>{if(session.rep<step().reps){session.rep++;begin('manual')}else finishPart()}));
-  on('next',()=>runWithSound(()=>{wake();nextPart()}));
+  on('next',()=>runWithSound(()=>{if(session.steps[session.index+1]&&session.steps[session.index+1].ei!==step().ei)finishExerciseEnd();else{wake();nextPart()}}));
   on('cancel',()=>{pause();cancelPrompt=true;renderSession()});
   on('keep',()=>{cancelPrompt=false;renderSession()});
   on('confirm-cancel',()=>{if(!clearDraft())return;clearInterval(timer);running=false;stopClock();cancelSoundTest();soundAction++;audioPreparing=false;session=null;passPaused=false;release();render('home')});
@@ -353,7 +353,7 @@ function bindSession(){
 function skipExercise(){
   if(!session)return;
   const ei=step().ei,next=session.steps.findIndex((t,index)=>index>session.index&&t.ei!==ei);
-  if(session.phase==='done'&&session.steps[session.index+1]?.ei!==ei)return;
+  if(['done','exerciseEnd'].includes(session.phase)&&session.steps[session.index+1]?.ei!==ei)return;
   pause();
   const old={index:session.index,rep:session.rep,phase:session.phase,nextPhase:session.nextPhase,skippedExerciseIds:session.skippedExerciseIds};
   session.skippedExerciseIds=[...new Set([...(session.skippedExerciseIds??[]),ei])];
@@ -364,12 +364,12 @@ function skipExercise(){
   }
   session.index=next;session.rep=1;session.phase='ready';delete session.nextPhase;
   if(!persistDraft()){Object.assign(session,old);renderSession();return}
-  cancelPrompt=false;passPaused=false;renderSession();window.scrollTo(0,0);runWithSound(()=>{wake();startCurrentPart()});
+  cancelPrompt=false;passPaused=false;renderSession();window.scrollTo(0,0);
 }
 // A persisted timed phase keeps the one-second cue readable and resumable.
 function begin(phase,seconds){
   if(phase==='rest'){activatePhase(phase,seconds);return}
-  session.nextPhase=phase;session.phase='transition';duration=1;remaining=1000;resume();
+  session.nextPhase=phase;session.phase='transition';duration=preparationSeconds(phase,session.settings);remaining=duration*1000;resume();
 }
 function startCurrentPart(){
   startClock();
@@ -385,17 +385,24 @@ function finishTransition(){
   const phase=session.nextPhase;
   activatePhase(phase,phase==='up'?1:phase==='down'?step().lower:phase==='hold'?step().seconds:phase==='squat'?session.settings.squatSeconds:0);
 }
-function resume(){passPaused=false;startClock();deadline=performance.now()+remaining;running=true;lastSecond=Math.ceil(remaining/1000);clearInterval(timer);timer=setInterval(tick,60);persistDraft();renderSession();if(session.phase!=='transition')beep(['up','down','hold','rest','squat'].includes(session.phase)?session.phase:'start')}
+function resume(){passPaused=false;startClock();deadline=performance.now()+remaining;running=true;lastSecond=Math.ceil(remaining/1000);clearInterval(timer);timer=setInterval(tick,60);persistDraft();renderSession();if(!['transition','exerciseEnd'].includes(session.phase))beep(['up','down','hold','rest','squat'].includes(session.phase)?session.phase:'start')}
 function pause(){soundAction++;audioPreparing=false;cancelSoundTest();passPaused=true;stopClock();if(running){remaining=Math.max(0,deadline-performance.now());running=false}clearInterval(timer);release();persistDraft();if(session)renderSession()}
-function paint(){if(!session)return;if(session.phase==='transition'){const target=session.nextPhase;$('#digits').textContent=target==='manual'?session.rep:target==='up'?1:target==='down'?step().lower:target==='squat'?session.settings.squatSeconds:step().seconds;$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}const timed=['up','down','hold','rest','squat','transition'].includes(session.phase);if(timed){const secs=Math.ceil(Math.max(0,running?deadline-performance.now():remaining)/1000);$('#digits').textContent=secs;$('#timer-unit').textContent='sekunder';$('.ring').style.setProperty('--sweep',Math.min(100,100*(1-(running?deadline-performance.now():remaining)/(duration*1000)))+'%');}}
-function tick(){if(!session||!running)return;if(performance.now()>=deadline){running=false;clearInterval(timer);remaining=0;if(session.phase==='transition')finishTransition();else if(session.phase==='up')begin('down',step().lower);else if(session.phase==='down'&&session.rep<step().reps){session.rep++;begin('up',1)}else if(session.phase==='squat'&&session.rep<step().reps){session.rep++;begin('squat')}else if(session.phase==='rest'){beep('restEnd');startCurrentPart()}else finishPart()}else{const second=Math.ceil(Math.max(0,deadline-performance.now())/1000);if(second!==lastSecond){lastSecond=second;if(['up','down','hold','rest','squat'].includes(session.phase)&&second>0)beep(session.phase+'Tick')}paint()}}
+function paint(){if(!session)return;if(session.phase==='transition'){const target=session.nextPhase;$('#digits').textContent=target==='manual'?session.rep:target==='up'?1:target==='down'?step().lower:target==='squat'?session.settings.squatSeconds:step().seconds;$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}const timed=['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase);if(timed){const secs=Math.ceil(Math.max(0,running?deadline-performance.now():remaining)/1000);$('#digits').textContent=secs;$('#timer-unit').textContent='sekunder';$('.ring').style.setProperty('--sweep',Math.min(100,100*(1-(running?deadline-performance.now():remaining)/(duration*1000)))+'%');}}
+function tick(){if(!session||!running)return;if(performance.now()>=deadline){running=false;clearInterval(timer);remaining=0;if(session.phase==='exerciseEnd')finishExerciseEnd();else if(session.phase==='transition')finishTransition();else if(session.phase==='up')begin('down',step().lower);else if(session.phase==='down'&&session.rep<step().reps){session.rep++;begin('up',1)}else if(session.phase==='squat'&&session.rep<step().reps){session.rep++;begin('squat')}else if(session.phase==='rest'){beep('restEnd');startCurrentPart()}else finishPart()}else{const second=Math.ceil(Math.max(0,deadline-performance.now())/1000);if(second!==lastSecond){lastSecond=second;if(['up','down','hold','rest','squat'].includes(session.phase)&&second>0)beep(session.phase+'Tick')}paint()}}
 function finishPart(){
   running=false;clearInterval(timer);session.phase='done';rememberCompletedExercises();persistDraft();
   const next=session.steps[session.index+1],sameExercise=next?.ei===step().ei;
   // The rest tone replaces the finish cue at automatic set boundaries.
   if(!(sameExercise&&next.set!==step().set&&session.settings.rest>0))beep('complete');
   if(sameExercise){nextPart();return}
-  release();renderSession();
+  activatePhase('exerciseEnd',3);
+}
+function finishExerciseEnd(){
+  running=false;clearInterval(timer);remaining=0;duration=0;release();
+  const next=session.steps[session.index+1];
+  if(next){session.index++;session.rep=1;session.phase='ready';delete session.nextPhase}
+  else session.phase='done';
+  persistDraft();renderSession();window.scrollTo(0,0);
 }
 function nextPart(){startClock();const old=step();session.index++;session.rep=1;if(session.index>=session.steps.length){
     if((session.exerciseIds?.length??8)<8||session.skippedExerciseIds?.length){

@@ -45,20 +45,34 @@ function soundFixture(deferred=false){
 async function main(){
   const {fresh}=await import('../dist/model.js');
   {
+    const setup=fresh(),raw={version:1,session:{settings:setup.settings,index:2,rep:10,phase:'exerciseEnd',started:new Date().toISOString()},duration:3,remaining:3000,elapsedMs:1000};
+    const b=boot({draft:JSON.stringify(raw)});b.click('resume-saved');b.click('resume-pass');
+    assert.equal(b.d.querySelector('#phase').textContent,'Övning slut');assert.equal(b.d.querySelector('h1').textContent,'Tåhävningar');
+    assert.equal(b.d.querySelector('#go'),null);assert.equal(b.d.querySelector('#next'),null);b.advance(1000);b.click('pause');
+    const saved=b.draft();assert.equal(JSON.parse(saved).remaining,2000);b.advance(30000);assert.equal(b.h.session.index,2);
+    const restored=boot({draft:saved});restored.click('resume-saved');restored.click('resume-pass');restored.advance(1999);assert.equal(restored.h.session.index,2);
+    restored.advance(1);assert.equal(restored.h.session.index,3);assert.equal(restored.h.running,false);
+    assert.equal(restored.d.querySelector('h1').textContent,'Vadstretch med rakt ben');assert.equal(restored.d.querySelector('#go').textContent,'Starta övningen');
+    restored.click('go');const text=restored.d.querySelector('#phase').textContent;assert.equal(restored.d.querySelector('#digits').textContent,'45');
+    restored.advance(4999);assert.equal(restored.h.session.phase,'transition');assert.equal(restored.d.querySelector('#phase').textContent,text);
+    restored.advance(1);assert.equal(restored.h.session.phase,'hold');assert.equal(restored.d.querySelector('#digits').textContent,'45');restored.close();b.close();
+    console.log('PASS: end message holds the old exercise for three seconds, restores after pause, then shows the upcoming exercise with a single start button and five-second preparation');
+  }
+  {
     const b=boot();b.click('start');b.click('go');let guard=0;
-    while(b.h.session.phase!=='done'){
+    while(b.h.session.phase!=='exerciseEnd'){
       assert.ok(++guard<180);assert.equal(b.d.querySelector('#go'),null);assert.equal(b.d.querySelector('#next'),null);assert.equal(b.d.querySelector('#rep'),null);b.advance(61000);
     }
-    assert.equal(b.h.session.index,2);assert.equal(b.h.running,false);assert.equal(b.d.querySelector('#next').textContent,'Starta nästa övning');
-    b.click('next');assert.equal(b.h.session.steps[b.h.session.index].ei,1);assert.equal(b.h.session.phase,'transition');assert.equal(b.h.running,true);assert.equal(b.d.querySelector('#go'),null);
-    guard=0;while(b.h.session.phase!=='done'){assert.ok(++guard<10);assert.equal(b.d.querySelector('#next'),null);assert.equal(b.d.querySelector('#go'),null);b.advance(61000)}
+    assert.equal(b.h.session.index,2);assert.equal(b.h.running,true);assert.equal(b.d.querySelector('#next'),null);assert.equal(b.d.querySelector('#phase').textContent,'Övning slut');
+    b.advance(2999);assert.equal(b.h.session.index,2);b.advance(1);assert.equal(b.h.session.phase,'ready');assert.ok(b.d.querySelector('h1').textContent.includes('Vadstretch'));b.click('go');assert.equal(b.h.session.steps[b.h.session.index].ei,1);assert.equal(b.h.session.phase,'transition');assert.equal(b.h.running,true);assert.equal(b.d.querySelector('#go'),null);
+    guard=0;while(b.h.session.phase!=='exerciseEnd'){assert.ok(++guard<10);assert.equal(b.d.querySelector('#next'),null);assert.equal(b.d.querySelector('#go'),null);b.advance(61000)}
     assert.equal(b.h.session.steps[b.h.session.index].side,'Höger');assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('6 av 8'));b.close();
     console.log('PASS: all sets and side changes run without clicks, and one next-exercise click both changes and starts');
   }
   {
     const state=fresh();state.settings.rounds=2;state.settings.rest=15;
     const b=boot({history:JSON.stringify(state)});b.d.querySelector('[data-start-exercise="1"]').click();b.click('go');let guard=0;const positions=new Set();let paused=false;
-    while(b.h.session.phase!=='done'){
+    while(b.h.session.phase!=='exerciseEnd'){
       assert.ok(++guard<30);positions.add(b.h.session.index);assert.equal(b.d.querySelector('#go'),null);assert.equal(b.d.querySelector('#next'),null);
       if(b.h.session.phase==='rest'&&!paused){
         paused=true;b.advance(5000);b.click('pause');const raw=b.draft(),time=b.h.passTime();b.advance(60000);assert.equal(b.h.passTime(),time);assert.equal(b.h.session.phase,'rest');
@@ -73,14 +87,14 @@ async function main(){
   {
     const state=fresh();state.settings.squatSeconds=0;const b=boot({history:JSON.stringify(state)});
     b.d.querySelector('[data-start-exercise="7"]').click();b.click('go');assert.equal(b.h.session.settings.squatSeconds,10);assert.equal(b.h.session.nextPhase,'squat');
-    let guard=0;while(b.h.session.phase!=='done'){assert.ok(++guard<100);assert.equal(b.d.querySelector('#rep'),null);assert.equal(b.d.querySelector('#go'),null);assert.equal(b.d.querySelector('#next'),null);b.advance(61000)}
+    let guard=0;while(b.h.session.phase!=='exerciseEnd'){assert.ok(++guard<100);assert.equal(b.d.querySelector('#rep'),null);assert.equal(b.d.querySelector('#go'),null);assert.equal(b.d.querySelector('#next'),null);b.advance(61000)}
     assert.equal(b.h.session.index,2);assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('7 av 8'));b.close();
     console.log('PASS: new squats always use timing and complete all three sets without repetition or set buttons');
   }
   {
     const b=boot();b.click('start');b.click('go');b.advance(1000);assert.equal(b.h.running,true);
-    b.click('skip-exercise');assert.equal(b.h.running,true);assert.equal(b.h.session.steps[b.h.session.index].ei,1);assert.equal(b.h.session.phase,'transition');
-    assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));b.advance(1000);assert.equal(b.h.session.phase,'hold');
+    b.click('skip-exercise');assert.equal(b.h.running,false);assert.equal(b.h.session.steps[b.h.session.index].ei,1);assert.equal(b.h.session.phase,'ready');
+    assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));b.advance(1000);assert.equal(b.h.session.phase,'ready');
     const raw=b.draft();assert.deepEqual(JSON.parse(raw).session.skippedExerciseIds,[0]);
     const restored=boot({draft:raw,history:b.w.localStorage.getItem('rehab-johan-v1')});restored.click('resume-saved');
     assert.ok(restored.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));finish(restored);
@@ -115,7 +129,7 @@ async function main(){
     console.log('PASS: failed skip persistence keeps the original exercise paused and recoverable');
   }
   {
-    const b=boot();b.d.querySelector('[data-start-exercise="2"]').click();b.click('go');b.advance(1000);b.advance(45000);
+    const b=boot();b.d.querySelector('[data-start-exercise="2"]').click();b.click('go');b.advance(5000);b.advance(45000);b.advance(3000);
     assert.equal(b.h.session.phase,'done');b.fail(true);b.click('next');assert.ok(b.h.session);assert.equal(b.h.session.index,0);assert.equal(b.h.session.phase,'done');
     b.fail(false);b.click('next');assert.equal(b.h.session,null);assert.equal(b.d.querySelector('[data-start-exercise="2"]'),null);
     b.fail(true);b.d.querySelector('[data-reopen-exercise="2"]').click();assert.equal(b.d.querySelector('[data-start-exercise="2"]'),null);
@@ -139,9 +153,9 @@ async function main(){
     console.log('PASS: single exercise checks off only itself, stays removed after reload, is skipped by remaining sessions and can be added back manually');
   }
   {
-    const b=boot();b.d.querySelector('[data-start-exercise="1"]').click();b.click('go');b.advance(1000);b.advance(45000);
+    const b=boot();b.d.querySelector('[data-start-exercise="1"]').click();b.click('go');b.advance(5000);b.advance(45000);
     assert.equal(b.h.session.phase,'transition');assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));
-    b.advance(1000);b.advance(12000);b.hidden(true);
+    b.advance(5000);b.advance(12000);b.hidden(true);
     const draft=b.draft(),stored=b.w.localStorage.getItem('rehab-johan-v1'),saved=JSON.parse(draft);
     assert.deepEqual(saved.session.exerciseIds,[1]);assert.equal(saved.remaining,33000);
     const restored=boot({history:stored,draft});assert.ok(restored.d.querySelector('[data-start-exercise="2"]').disabled);
@@ -236,7 +250,7 @@ async function main(){
       const phase=b.h.session.phase;
       if(phase==='ready')b.click('go');else if(phase==='done')b.click('next');else b.advance(61000);
     }
-    assert.equal(b.h.session.index,2);assert.equal(b.h.session.phase,'done');
+    assert.equal(b.h.session.index,2);assert.equal(b.h.session.phase,'exerciseEnd');
     b.click('cancel');b.click('confirm-cancel');assert.equal(b.h.state.history.length,0);
     assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('7 av 8'));
     const restored=boot({history:b.w.localStorage.getItem('rehab-johan-v1')});
@@ -340,7 +354,7 @@ async function main(){
     while(b.h.session.steps[b.h.session.index].kind!=='stretch'){
       if(b.h.session.phase==='ready')b.click('go');else if(b.h.session.phase==='done')b.click('next');else b.advance(61000);
     }
-    b.advance(1000);const stretchCount=audio.nodes.length;for(let i=0;i<44;i++)b.advance(1000);assert.equal(audio.nodes.length,stretchCount+44);assert.equal(audio.nodes.at(-1).hz,640);
+    b.click('go');b.advance(5000);const stretchCount=audio.nodes.length;for(let i=0;i<44;i++)b.advance(1000);assert.equal(audio.nodes.length,stretchCount+44);assert.equal(audio.nodes.at(-1).hz,640);
     b.advance(1000);assert.equal(b.h.session.phase,'transition');assert.equal(b.h.session.steps[b.h.session.index].side,'Höger');assert.equal(audio.nodes.length,stretchCount+46);b.close();
     console.log('PASS: rest end and stretch completion signal exactly once, with a hold cue each second');
   }
