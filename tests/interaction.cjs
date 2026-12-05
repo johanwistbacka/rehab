@@ -45,6 +45,85 @@ function soundFixture(deferred=false){
 async function main(){
   const {fresh}=await import('../dist/model.js');
   {
+    const b=boot();b.d.querySelector('[data-start-exercise="2"]').click();finish(b);
+    const today=b.h.state.dailyExercises.day,day=b.d.querySelector(`[data-day="${today}"]`);
+    assert.ok(day.classList.contains('partial'));assert.equal(day.querySelector('b').textContent,'1');assert.ok(day.getAttribute('aria-label').includes('1 av 8'));
+    b.h.render('progress');const row=b.d.querySelector('.exercise-log-entry');assert.ok(row.textContent.includes('Vadstretch på trappsteg'));assert.ok(row.textContent.includes('1 av 8'));
+    assert.equal(b.h.state.history.length,0);assert.equal(b.h.state.exerciseHistory.length,1);
+    const key=b.w.dayKey;b.w.dayKey=date=>date?key(date):'2099-01-01';b.advance(1000);
+    assert.equal(b.h.state.exerciseHistory[0].done.length,1);b.h.render('home');assert.equal(b.d.querySelectorAll('[data-start-exercise]').length,8);
+    const restored=boot({history:b.w.localStorage.getItem('rehab-johan-v1')});restored.h.render('progress');assert.ok(restored.d.querySelector('.exercise-log-entry').textContent.includes('Vadstretch på trappsteg'));
+    restored.close();b.close();
+    console.log('PASS: a single exercise gives a yellow numbered day, appears by name in history and survives day rollover and reload');
+  }
+  {
+    const b=boot();for(let ei=0;ei<8;ei++){b.d.querySelector(`[data-start-exercise="${ei}"]`).click();finish(b)}
+    const today=b.h.state.dailyExercises.day,day=b.d.querySelector(`[data-day="${today}"]`);
+    assert.ok(day.classList.contains('done'));assert.equal(day.querySelector('b').textContent,'✓');assert.equal(b.h.state.history.length,0);
+    b.h.render('progress');assert.equal(b.d.querySelectorAll('.exercise-log-entry li').length,8);
+    assert.ok(b.d.querySelector('.exercise-log-entry').classList.contains('complete'));b.close();
+    console.log('PASS: all eight exercises done separately turn the week green and list all names without inventing full-pass feedback');
+  }
+  {
+    const now=new Date(),today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    const yesterday=new Date(now);yesterday.setDate(yesterday.getDate()-1);const old=[yesterday.getFullYear(),String(yesterday.getMonth()+1).padStart(2,'0'),String(yesterday.getDate()).padStart(2,'0')].join('-');
+    const state=fresh();state.dailyExercises={day:old,done:[0,1,2]};const b=boot({history:JSON.stringify(state)});
+    assert.ok(b.d.querySelector(`[data-day="${old}"]`).classList.contains('partial'));
+    b.d.querySelector('[data-start-exercise="6"]').click();finish(b);
+    assert.equal(b.h.state.exerciseHistory.length,2);assert.equal(b.h.state.exerciseHistory.find(row=>row.day===old).done.length,3);assert.equal(b.h.state.exerciseHistory.find(row=>row.day===today).done.length,1);b.close();
+    console.log('PASS: the last partial day from the old app migrates into history before today replaces its daily counter');
+  }
+  {
+    const now=new Date(),day=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-'),b=boot();
+    const data=JSON.stringify({...fresh(),exerciseHistory:[{day,done:[2,6]}]});await importFile(b,data);
+    assert.ok(b.d.querySelector('#import-preview').textContent.includes('2 nya avklarade övningar'));b.click('confirm-import');
+    assert.equal(b.h.state.exerciseHistory.length,1);assert.equal(b.h.state.exerciseHistory[0].done.length,2);assert.equal(b.d.querySelectorAll('.exercise-log-entry li').length,2);
+    await importFile(b,data);assert.ok(b.d.querySelector('#import-preview').textContent.includes('0 nya avklarade övningar'));b.click('confirm-import');assert.equal(b.h.state.exerciseHistory[0].done.length,2);
+    b.h.render('home');assert.equal(b.d.querySelectorAll('[data-start-exercise]').length,6);b.close();
+    console.log('PASS: daily exercise imports preview additions, merge without duplicates and update remaining work');
+  }
+  {
+    const setup=fresh();setup.settings.sound=true;const fixture=soundFixture(true),b=boot({history:JSON.stringify(setup),AudioContext:fixture.AudioContext});
+    b.click('start');const starting=b.d.querySelector('#go').onclick();b.hidden(true);b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,true);
+    const continuing=b.d.querySelector('#pause-dialog-continue').onclick();assert.equal(b.d.querySelector('#pause-dialog').open,false);
+    b.hidden(true);fixture.release();await Promise.all([starting,continuing]);assert.equal(b.h.running,false);
+    b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,true);await b.d.querySelector('#pause-dialog-continue').onclick();
+    assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.equal(b.h.running,true);assert.equal(b.h.session.phase,'transition');b.close();
+    console.log('PASS: leaving during audio activation cannot restart the timer in the background, and the pause dialog closes on successful continuation');
+  }
+  {
+    const b=boot();b.click('start');b.click('go');assert.equal(b.d.querySelector('#digits').hidden,true);assert.equal(b.d.querySelector('#timer-unit').hidden,true);assert.equal(b.d.querySelector('#pause-indicator').hidden,false);
+    b.advance(1000);assert.equal(b.d.querySelector('#digits').hidden,false);assert.equal(b.d.querySelector('#timer-unit').hidden,false);assert.equal(b.d.querySelector('#pause-indicator').hidden,true);
+    b.advance(1000);assert.equal(b.d.querySelector('#digits').hidden,true);b.advance(1000);assert.equal(b.d.querySelector('#digits').hidden,false);b.close();
+    const state=fresh();for(const seconds of [3,30]){
+      state.settings.rest=seconds;const raw={version:1,session:{settings:state.settings,index:1,rep:1,phase:'rest',started:new Date().toISOString()},duration:seconds,remaining:seconds*1000,elapsedMs:0};
+      const c=boot({draft:JSON.stringify(raw)});c.click('resume-saved');assert.equal(c.d.querySelector('#digits').hidden,seconds<=5);c.close();
+    }
+    const raw={version:1,session:{settings:state.settings,index:2,rep:10,phase:'exerciseEnd',started:new Date().toISOString()},duration:3,remaining:3000,elapsedMs:0};
+    const c=boot({draft:JSON.stringify(raw)});c.click('resume-saved');assert.equal(c.d.querySelector('#digits').hidden,true);assert.equal(c.d.querySelector('#timer-unit').hidden,true);c.close();
+    console.log('PASS: short preparation, end and set pauses hide countdowns while active exercise and long rest timers remain visible');
+  }
+  {
+    const b=boot();b.click('start');b.click('go');b.advance(1000);b.advance(400);b.click('pause');
+    assert.equal(b.d.querySelector('#pause-dialog').open,true);assert.equal(b.h.running,false);const remaining=b.h.remaining,time=b.h.passTime();
+    b.advance(60000);assert.equal(b.h.remaining,remaining);assert.equal(b.h.passTime(),time);
+    b.click('pause-dialog-continue');assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.equal(b.h.running,true);assert.equal(b.d.querySelector('#notice').hidden,true);b.close();
+    console.log('PASS: manual pause uses a lightbox and continuation closes it without a persistent banner or elapsed pause time');
+  }
+  {
+    const b=boot();b.click('start');b.click('go');b.advance(1000);b.hidden(true);assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.equal(b.h.running,false);
+    b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,true);assert.ok(b.d.querySelector('#pause-message').textContent.includes('lämnade appen'));assert.equal(b.d.querySelector('#notice').hidden,true);
+    b.click('pause-dialog-wait');assert.equal(b.d.querySelector('#pause-dialog').open,false);b.advance(60000);assert.equal(b.h.running,false);
+    b.hidden(true);b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,false);b.click('resume-pass');assert.equal(b.h.running,true);b.close();
+    console.log('PASS: returning from background shows a dismissible lightbox; staying paused never restarts the exercise');
+  }
+  {
+    const b=boot();b.click('start');b.click('go');b.advance(1000);b.fail(true);b.click('pause');assert.ok(b.d.querySelector('#notice').textContent.includes('kunde inte sparas'));
+    b.click('pause-dialog-continue');assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.ok(b.d.querySelector('#notice').textContent.includes('kunde inte sparas'));b.close();
+    const c=boot();c.click('start');c.click('go');c.click('enlarge-image');assert.equal(c.d.querySelector('#image-dialog').open,true);assert.equal(c.d.querySelector('#pause-dialog').open,false);c.close();
+    console.log('PASS: pause lightbox does not clear storage warnings or interfere with image enlargement');
+  }
+  {
     const setup=fresh(),raw={version:1,session:{settings:setup.settings,index:2,rep:10,phase:'exerciseEnd',started:new Date().toISOString()},duration:3,remaining:3000,elapsedMs:1000};
     const b=boot({draft:JSON.stringify(raw)});b.click('resume-saved');b.click('resume-pass');
     assert.equal(b.d.querySelector('#phase').textContent,'Övning slut');assert.equal(b.d.querySelector('h1').textContent,'Tåhävningar');

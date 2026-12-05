@@ -1,4 +1,4 @@
-import {defaults,exercises,dayKey,validSettings,signature,plan,proposal,eligible,fresh,dailyExerciseProgress,validExerciseOrder,remainingExerciseIds,preparationSeconds} from './model.js';
+import {defaults,exercises,dayKey,validSettings,signature,plan,proposal,eligible,fresh,dailyExerciseProgress,validExerciseOrder,remainingExerciseIds,preparationSeconds,exerciseLog,mergeExerciseHistory} from './model.js';
 import {parseBackup,mergeHistory,restoreDraft,estimatedSeconds,formatDuration} from './storage.js';
 import {SoundPlayer} from './sound.js';
 import {BadgeController} from './badge.js';
@@ -6,7 +6,7 @@ import {poseAssets,exercisePose,poseOptions,allPoses} from './poses.js';
 const $=s=>document.querySelector(s), app=$('#app'),KEY='rehab-johan-v1';let state=fresh(),session=null,timer=null,deadline=0,remaining=0,running=false,lock=null,current='home',cancelPrompt=false,unreadStorage=null;
 const DRAFT_KEY=KEY+'-pass';
 let completed=null,savedDraft=null,unreadDraft=null,elapsedMs=0,activeSince=null,passPaused=false,importPreview=null,importRead=0;
-let duration=0,lastSecond=-1;
+let duration=0,lastSecond=-1,pausePromptPending=false,pausePromptText='';
 let soundState='idle',soundTestMessage='',soundTesting=false,audioPreparing=false,soundAction=0,soundTestAction=0,soundPreferenceAction=0;
 const sounds=new SoundPlayer({onState:status=>{soundState=status;if(['blocked','unsupported'].includes(status))soundTestMessage='';updateSoundUI()}});
 const BADGE_KEY=KEY+'-icon-badge';
@@ -38,8 +38,41 @@ function bindBadgeControls(){
   if($('#disable-badge'))$('#disable-badge').onclick=()=>iconBadge.disable();
   updateBadgeUI();iconBadge.sync(dailyProgress().remaining);
 }
+function closePauseDialog(){
+  pausePromptPending=false;const dialog=$('#pause-dialog');if(dialog?.open)dialog.close();
+}
+function showPauseDialog(message){
+  if(message){pausePromptText=message;pausePromptPending=true}
+  if(!pausePromptPending||!session||!passPaused||document.hidden)return;
+  $('#pause-message').textContent=pausePromptText;
+  const dialog=$('#pause-dialog');if(!dialog.open)dialog.showModal();
+}
+function resumePass(){
+  closePauseDialog();
+  if(!session||!passPaused)return;
+  return runWithSound(()=>{
+    passPaused=false;wake();startClock();
+    if(['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase))resume();
+    else if(session.phase==='ready')startCurrentPart();
+    else if(session.phase==='done'&&session.steps[session.index+1]?.ei!==step().ei&&session.steps[session.index+1])finishExerciseEnd();
+    else if(session.phase==='done')nextPart();else{persistDraft();renderSession()}
+  });
+}
+function manualPause(){pause();showPauseDialog('Timern står still. Fortsätt när du är redo.')}
+function pauseForBackground(){
+  if(!session)return;
+  const prompt=!passPaused||audioPreparing||$('#pause-dialog').open||pausePromptPending;
+  closePauseDialog();pause();
+  if(prompt){pausePromptPending=true;pausePromptText='Passet pausades när du lämnade appen. Fortsätt när du är redo.'}
+}
+function bindPauseDialog(){
+  $('#pause-dialog-continue').onclick=resumePass;
+  $('#pause-dialog-wait').onclick=()=>{closePauseDialog();$('#resume-pass')?.focus({preventScroll:true})};
+  $('#pause-dialog').oncancel=()=>{pausePromptPending=false};
+}
 function notice(t){$('#notice').hidden=!t;$('#notice').textContent=t}
 try{const raw=localStorage.getItem(KEY);unreadStorage=raw;if(raw){const v=JSON.parse(raw);if(v.version!==1||!Array.isArray(v.history)||v.history.some(x=>!x||typeof x.at!=='string'||typeof x.day!=='string'))throw Error();state={...fresh(),...v,settings:validSettings(v.settings)}}unreadStorage=null;}catch{notice('Tidigare uppgifter kunde inte läsas. Ingenting skrivs över automatiskt. Exportera det som går att återställa eller ladda om sidan innan du sparar nya uppgifter.');}
+if(unreadStorage===null)state.exerciseHistory=exerciseLog(state);
 // New sessions use timed squats; existing draft snapshots keep their old mode.
 if(state.settings.squatSeconds===0)state.settings.squatSeconds=10;
 function save(value=state){if(unreadStorage!==null){notice('Tidigare lagring kunde inte läsas. Exportera originalet via knappen nedan innan du ersätter det.');showRecovery();return false}try{localStorage.setItem(KEY,JSON.stringify(value));notice('');return true}catch{notice('Det gick inte att spara på enheten. Behåll sidan öppen och exportera historiken under Framsteg.');return false}}
@@ -124,16 +157,27 @@ function rememberCompletedExercises(){
   const progress=dailyProgress();
   // Also handle a session crossing midnight: the exercise finishes today.
   if(!progress.done.includes(t.ei))progress.done.push(t.ei);
+  state.exerciseHistory=mergeExerciseHistory(exerciseLog(state),[{day:progress.day,done:progress.done}]);
   state.dailyExercises={day:progress.day,done:progress.done.sort((a,b)=>a-b),reopened:state.dailyExercises?.day===progress.day?(Array.isArray(state.dailyExercises.reopened)?state.dailyExercises.reopened:[]).filter(ei=>ei!==t.ei):[]};
   save();
 }
 function pending(){return state.history.filter(x=>x.day<dayKey()&&!x.next)}
-function week(){let h='';for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const key=dayKey(d);h+=`<div class="day ${state.history.some(x=>x.day===key)?'done':''} ${i===0?'today':''}">${d.toLocaleDateString('sv-SE',{weekday:'short'})}<b>${state.history.some(x=>x.day===key)?'✓':d.getDate()}</b></div>`}return `<div class="week" aria-label="De senaste sju dagarna">${h}</div>`}
+function week(){
+  const log=exerciseLog(state);let h='';
+  for(let i=6;i>=0;i--){
+    const d=new Date();d.setDate(d.getDate()-i);const key=dayKey(d),count=log.find(row=>row.day===key)?.done.length??0;
+    h+=`<div class="day ${count===exercises.length?'done':count>0?'partial':''} ${i===0?'today':''}" data-day="${key}" aria-label="${d.toLocaleDateString('sv-SE',{day:'numeric',month:'long'})}: ${count} av ${exercises.length} övningar genomförda">${d.toLocaleDateString('sv-SE',{weekday:'short'})}<b>${count===exercises.length?'✓':count>0?count:d.getDate()}</b></div>`;
+  }
+  return `<div class="week" aria-label="De senaste sju dagarna">${h}</div><p class="week-legend note"><span>Gul ring: några klara</span><span>Grön ring med bock: alla klara</span></p>`;
+}
+function exerciseHistoryList(log){
+  return log.length?log.slice().reverse().map(row=>`<details class="exercise-log-entry ${row.done.length===exercises.length?'complete':'partial'}"><summary><span class="exercise-log-count">${row.done.length===exercises.length?'✓':row.done.length}</span><span>${dateLabel(row.day)}<small>${row.done.length} av ${exercises.length} övningar genomförda</small></span></summary><ul>${row.done.map(ei=>`<li>✓ ${esc(exercises[ei].name)}</li>`).join('')}</ul></details>`).join(''):'<p class="muted">Här visas dina övningar när alla set och sidor i en övning är klara.</p>';
+}
 function todayRemaining(){return remainingExerciseIds(state,{active:session??savedDraft?.session,completed})}
 function exerciseChoice(ei){const blocked=!!savedDraft||unreadDraft!==null;return `<li class="daily-exercise-row"><span>${esc(exercises[ei].name)}</span><button type="button" data-start-exercise="${ei}" class="secondary" ${blocked?'disabled':''} aria-label="Gör ${esc(exercises[ei].name)}">Gör övningen</button></li>`}
 function dailyExerciseList(){
   const todo=todayRemaining(),done=dailyProgress().done,blocked=!!savedDraft||unreadDraft!==null;
-  return `<details class="daily-exercises"><summary>Välj en övning · ${todo.length} kvar</summary><p class="note">En övning bockas av när alla set och sidor är klara. Starta återstående hoppar över det du redan gjort. Enskilda övningar sparas i dagslistan; passhistoriken gäller hela pass.</p>${blocked?'<p class="note">Fortsätt eller avsluta ditt påbörjade pass innan du väljer en annan övning.</p>':''}<ul>${todo.map(exerciseChoice).join('')}</ul>${done.length?`<details><summary>Klara i dag · ${done.length}</summary><ul>${state.settings.order.filter(ei=>done.includes(ei)).map(ei=>`<li class="daily-exercise-row"><span>✓ ${esc(exercises[ei].name)}</span><button type="button" class="secondary" data-reopen-exercise="${ei}" ${blocked?'disabled':''} aria-label="Lägg tillbaka ${esc(exercises[ei].name)}">Lägg tillbaka</button></li>`).join('')}</ul></details>`:''}</details>`;
+  return `<details class="daily-exercises"><summary>Välj en övning · ${todo.length} kvar</summary><p class="note">En övning bockas av när alla set och sidor är klara. Starta återstående hoppar över det du redan gjort. Alla klara övningar sparas under Framsteg, även om du bara gör en i taget.</p>${blocked?'<p class="note">Fortsätt eller avsluta ditt påbörjade pass innan du väljer en annan övning.</p>':''}<ul>${todo.map(exerciseChoice).join('')}</ul>${done.length?`<details><summary>Klara i dag · ${done.length}</summary><ul>${state.settings.order.filter(ei=>done.includes(ei)).map(ei=>`<li class="daily-exercise-row"><span>✓ ${esc(exercises[ei].name)}</span><button type="button" class="secondary" data-reopen-exercise="${ei}" ${blocked?'disabled':''} aria-label="Lägg tillbaka ${esc(exercises[ei].name)}">Lägg tillbaka</button></li>`).join('')}</ul></details>`:''}</details>`;
 }
 function reopenExercise(ei){
   if(session||savedDraft||unreadDraft!==null||!dailyProgress().done.includes(ei))return;
@@ -149,7 +193,10 @@ function bindExerciseChoices(){
 }
 function home(){const s=savedDraft?.session.settings??state.settings,ids=savedDraft?savedDraft.session.exerciseIds??null:todayRemaining(),done=dailyProgress().remaining===0;return `<div class="home-view">`+heading('Ditt dagliga pass',done?'Dagens övningar är klara.':'Redo för dagens pass?')+`<section class="card hero"><div class="row"><span class="pill">${savedDraft?'Påbörjat pass':done?'✓ Genomfört i dag':'Ditt nästa pass'}</span><span class="note">8 övningar</span></div>${dailyCounter()}<p class="pass-summary">${s.stretch} s stretch · 3 × ${s.reps} repetitioner · ${Math.ceil(estimatedSeconds(s,ids)/60)}+ min</p>${savedDraft||unreadDraft!==null?draftCard():button('start',done?'Dagens övningar är klara':todayRemaining().length<8?'Starta återstående övningar':'Starta mitt pass','primary')}${dailyExerciseList()}<details class="home-preparation"><summary>Inför passet och ljud</summary>${soundControls()}<p class="note"><a href="#settings">Aktivera siffra på appikonen →</a></p><p class="note">Ta fram en boll, en stadig stol och ett trappsteg. Set, vila och sidbyten går automatiskt. Mellan övningar startar du nästa med ett tryck.</p><p class="note">Beräknad tid för tidsstyrda övningar, övergångspauser och inställd vila. ${s.squatSeconds===0?'Knäböj i eget tempo och byten mellan övningar tillkommer.':'Byten mellan övningar tillkommer.'}</p><p class="note">Övningar och intervall från ditt Physiotools-program. Antalet pass är ditt val. Öka en sak i taget och stäm av progressionen med fysioterapeuten.</p></details></section>${pending().length?`<section class="card"><p class="eyebrow">Följ upp</p><h2>Hur kändes kroppen dagen efter?</h2><p class="muted">Svara för tidigare pass innan du tar ställning till en ökning.</p>${button('follow','Följ upp senaste pass')}</section>`:''}${eligible(state)?`<section class="card"><p class="eyebrow">Du bestämmer</p><h2>Vill du ta nästa steg?</h2><p>Tre pass på olika dagar har känts bra, även dagen efter.</p><p><strong>${proposal(s).label}</strong></p><p class="note">Detta är appens förslag, inte en progressionsplan från fysioterapeuten.</p><div class="actions">${button('increase','Godkänn ökningen','primary')}${button('stay','Behåll nivån')}</div></section>`:''}<section class="card week-card"><div class="row"><h2>Din vecka</h2><a href="#progress" class="note">Visa framsteg →</a></div>${week()}</section></div>`}
 function program(){return heading('Ditt upplägg','Åtta övningar. Din ordning.','Öppna en övning för att se rörelsens olika lägen och instruktion.')+`<p class="note">Illustrationerna har tagits fram från övningsbeskrivningarna. Du kan visa originalbilden när du förstorar en illustration. Instruktionerna kommer från programmet. Du kan göra övningarna tillsammans eller välja en enskild övning från Hem. För ensidiga övningar utom vadstretch med rakt ben är båda sidor ett val i appen; PDF:en anger inte sida.</p>`+state.settings.order.map(ei=>exercises[ei]).map((e,i)=>`<details><summary><span class="num">${i+1}</span>${e.name}</summary><div class="instruction program-instruction">${imageButton(e)}<div><p>${e.text}</p><p class="note">${e.dose}</p>${e.side?'<p class="note">Bilden visar positionen som exempel. Följ passets sidangivelse för vilket ben du ska träna.</p>':''}${e.video?`<a class="button" href="${esc(e.video)}" target="_blank" rel="noopener">Visa originalvideo ↗</a>`:''}</div></div></details>`).join('')+`<section class="card"><h2>Progression i din takt</h2><p>Börja med 45 sekunder stretch och 3 × 10 repetitioner. Appen erbjuder en ökning efter tre pass på olika dagar på samma nivå, om du markerat att både passet och dagen efter kändes bra.</p><p>Först ökas stretchtiden med 5 sekunder till högst 60. Sedan ökas repetitionerna en i taget till 15, och sist sänkningen i tåhävningarna till högst 5 sekunder. Du godkänner varje ändring.</p><p class="note">Regeln är ett appupplägg som behöver stämmas av med fysioterapeuten. Missade dagar ger ingen ökning. Avbrutna pass räknas inte. Vila mellan set och sidval är appinställningar, inte en angiven ordination.</p></section>`+imageDialog()}
-function progress(){const weekKeys=[];for(let i=0;i<7;i++){let d=new Date();d.setDate(d.getDate()-i);weekKeys.push(dayKey(d))}return heading('Översikt','Din träning hittills.')+`<div class="card"><div class="metrics"><div><strong>${state.history.length}</strong><span>genomförda pass</span></div><div><strong>${state.history.filter(x=>weekKeys.includes(x.day)).length} / 7</strong><span>senaste veckan</span></div><div><strong>${state.settings.stretch} s</strong><span>aktuell stretch</span></div></div>${week()}</div><h2>Passhistorik</h2>${state.history.length?state.history.slice().reverse().map(x=>`<div class="history"><div><strong>${dateLabel(x.day)}</strong><small>${esc(x.settings.stretch)} s · 3 × ${esc(x.settings.reps)}</small><small>${x.durationMs===undefined?'Passtid saknas':formatDuration(x.durationMs)}</small></div><div>${x.feel==='good'?'Kändes bra':x.feel==='hard'?'Ansträngande':'Besvär'}<small>${x.next?(x.next==='good'?'Bra dagen efter':x.next==='hard'?'Trött dagen efter':'Besvär dagen efter'):'Uppföljning återstår'}</small></div></div>`).join(''):'<p class="muted">Ditt första genomförda pass visas här.</p>'}<section class="card"><h2>Säkerhetskopiera och flytta</h2><div class="actions wrap">${button('export','Exportera historik')}${button('choose-import','Importera historik')}</div><input id="import-file" type="file" accept=".json,application/json" hidden><p id="import-status" role="status" class="note"></p><div id="import-preview">${importPreview?importMarkup():''}</div></section><p class="note">Sparas enbart i den här webbläsaren. Exportera en säkerhetskopia om du vill behålla dina uppgifter.</p><p class="note">Passtiden inkluderar vila och byten mellan övningarna. Pauser och tiden utanför appen räknas inte. Äldre pass saknar uppmätt tid.</p>`}
+function progress(){
+  const log=exerciseLog(state),weekKeys=[];for(let i=0;i<7;i++){const d=new Date();d.setDate(d.getDate()-i);weekKeys.push(dayKey(d))}
+  const weekly=log.filter(row=>weekKeys.includes(row.day)).reduce((n,row)=>n+row.done.length,0);
+  return heading('Översikt','Din träning hittills.')+`<div class="card"><div class="metrics"><div><strong>${log.reduce((n,row)=>n+row.done.length,0)}</strong><span>genomförda övningar</span></div><div><strong>${weekly}</strong><span>övningar senaste veckan</span></div><div><strong>${log.length}</strong><span>träningsdagar</span></div></div>${week()}</div><h2>Genomförda övningar</h2><p class="note">Öppna en dag för att se vilka övningar du gjort.</p>${exerciseHistoryList(log)}<h2>Pass med uppföljning</h2>${state.history.length?state.history.slice().reverse().map(x=>`<div class="history"><div><strong>${dateLabel(x.day)}</strong><small>${esc(x.settings.stretch)} s · 3 × ${esc(x.settings.reps)}</small><small>${x.durationMs===undefined?'Passtid saknas':formatDuration(x.durationMs)}</small></div><div>${x.feel==='good'?'Kändes bra':x.feel==='hard'?'Ansträngande':'Besvär'}<small>${x.next?(x.next==='good'?'Bra dagen efter':x.next==='hard'?'Trött dagen efter':'Besvär dagen efter'):'Uppföljning återstår'}</small></div></div>`).join(''):'<p class="muted">Inga hela pass är sparade ännu.</p>'}<section class="card"><h2>Säkerhetskopiera och flytta</h2><div class="actions wrap">${button('export','Exportera historik')}${button('choose-import','Importera historik')}</div><input id="import-file" type="file" accept=".json,application/json" hidden><p id="import-status" role="status" class="note"></p><div id="import-preview">${importPreview?importMarkup():''}</div></section><p class="note">Sparas enbart i den här webbläsaren. Exportera en säkerhetskopia om du vill behålla dina uppgifter.</p><p class="note">Passtiden inkluderar vila och byten mellan övningarna. Pauser och tiden utanför appen räknas inte. Äldre pass saknar uppmätt tid.</p>`}
 function orderRows(order){return order.map((ei,i)=>`<li class="exercise-order-row" data-order-exercise="${ei}"><span class="order-name" tabindex="-1">${i+1}. ${esc(exercises[ei].name)}</span><button type="button" data-move="${ei}" data-direction="-1" aria-label="Flytta ${esc(exercises[ei].name)} upp" ${i===0?'disabled':''}>↑</button><button type="button" data-move="${ei}" data-direction="1" aria-label="Flytta ${esc(exercises[ei].name)} ned" ${i===order.length-1?'disabled':''}>↓</button></li>`).join('')}
 function orderControls(order){return `<fieldset class="exercise-order"><legend>Övningsordning</legend><p class="note">Flytta övningarna med pilarna. Alla åtta ingår. Ändringarna gäller nästa pass.</p><input type="hidden" name="order" value="${order.join(',')}"><ol id="exercise-order-list">${orderRows(order)}</ol><button type="button" data-order-reset>Återställ ordningen</button><p class="note" id="order-status" role="status"></p></fieldset>`}
 function restPresets(rest){return `<div class="rest-presets" role="group" aria-label="Snabbval för vila mellan set">${[0,15,30,60,90].map(n=>`<button type="button" data-rest="${n}" aria-pressed="${rest===n}">${n===0?'Ingen vila':n+' s'}</button>`).join('')}</div>`}
@@ -171,7 +218,7 @@ function bindTrainingSettings(){
   });
 }
 function settings(){const s=state.settings;return heading('Ditt upplägg','Gör det till ditt.','Justera inom intervallen från ditt program.')+`<form id="settings-form" class="card">${[['stretch','Stretchtid (sekunder)',45,60],['reps','Repetitioner per set · 3 set',10,15],['lower','Sänkning i tåhävning (sekunder)',3,5],['rounds','Omgångar där PDF:en anger 1–2',1,2],['rest','Vila mellan set (sekunder)',0,120],['squatSeconds','Tid per knäböj (sekunder)',1,60]].map(([k,l,min,max])=>`<label><span>${l}</span><input name="${k}" type="number" min="${min}" max="${max}" step="1" value="${s[k]}" required></label>${k==='rest'?restPresets(s.rest)+'<p class="note">Vilan gäller mellan set och omgångar i samma övning. Nästa set och sidbyten går automatiskt. Du kan välja 0–120 sekunder.</p>':''}`).join('')}<p class="note">Knäböj: 10 sekunder per repetition som standard. Välj 1–60 sekunder. Förberedelsepausen är 5 sekunder inför moment längre än 30 sekunder, annars 1 sekund. Tiden är ett appval och gäller nästa pass.</p><label class="check"><span>Ljud som stöd</span><input name="sound" type="checkbox" ${s.sound?'checked':''}></label>${soundControls(false)}<label class="check"><span>Båda sidor för ensidiga övningar</span><input name="both" type="checkbox" ${s.both?'checked':''}></label><p class="note">Vadstretch med rakt ben görs alltid på båda sidor enligt PDF:en. Sidval för övriga övningar och 30 sekunders standardvila är appval; anpassa efter fysioterapeutens råd.</p>${orderControls(s.order)}${button('save-settings','Spara mitt upplägg','primary')}<p id="settings-saved" role="status" class="note"></p></form>${badgePanel()}<section class="card"><h2>På mobilen</h2><p>Lägg sidan på hemskärmen via webbläsarens meny. Håll appen synlig under passet. Om du lämnar den pausas passet och du fortsätter själv när du kommer tillbaka. Påbörjade pass sparas automatiskt på den här enheten, även om du laddar om sidan.</p><p class="note">Använd Testa ljud före passet. Om provet är tyst, kontrollera telefonens medievolym och vald ljudutgång, till exempel hörlurar. Ljud hörs varje sekund under rörelse, hålläge och vila. Upp har ett ljust pip, sänkning ett lägre, hålläge ett mjukt mellanläge och vila ett mörkt pip. Två toner markerar att en del eller vilan är klar.</p></section>`}
-function render(view=location.hash.slice(1)||'home',focus=false){if(completed&&!session)view='complete';if(view==='complete'&&!completed)view='home';if(session){renderSession();return}app.classList.remove('session-view');current=['home','program','progress','settings','follow','complete'].includes(view)?view:'home';$('#nav').hidden=false;app.innerHTML=current==='program'?program():current==='progress'?progress():current==='settings'?settings():current==='follow'?follow():current==='complete'?complete():home();$('#nav').querySelectorAll('a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});bind();if(focus)app.querySelector('h1')?.focus()}
+function render(view=location.hash.slice(1)||'home',focus=false){if(completed&&!session)view='complete';if(view==='complete'&&!completed)view='home';if(session){renderSession();return}closePauseDialog();app.classList.remove('session-view');current=['home','program','progress','settings','follow','complete'].includes(view)?view:'home';$('#nav').hidden=false;app.innerHTML=current==='program'?program():current==='progress'?progress():current==='settings'?settings():current==='follow'?follow():current==='complete'?complete():home();$('#nav').querySelectorAll('a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});bind();if(focus)app.querySelector('h1')?.focus()}
 function follow(){const x=pending().at(-1);return heading('Uppföljning',x?'Hur kändes dagen efter?':'Alla pass är uppföljda.',x?`Passet ${dateLabel(x.day)}. Ditt svar hjälper dig att bedöma nästa steg.`:'')+(x?choices('next'):'<a href="#home" class="button">Till hem</a>')}
 function choices(prefix){return `<div class="choices">${button(prefix+'-good','Kändes bra')}${button(prefix+'-hard','Trött eller ansträngd')}${button(prefix+'-pain','Besvär eller mer ont')}</div><p class="note divider">Vid besvär föreslår appen ingen ökning. Anpassa träningen och kontakta din fysioterapeut om du är osäker på hur du ska fortsätta.</p>`}
 function complete(){return heading('Ett pass genomfört','Passet är klart.','Hur kändes det?')+dailyCounter()+`<section class="card"><p>Du genomförde alla åtta övningar. Välj ett svar för att spara passet.</p>${choices('feel')}</section>`}
@@ -182,7 +229,7 @@ function updateSoundUI(){
   const enabled=soundEnabled(),toggle=$('#sound'),test=$('#test-sound'),status=$('#sound-status');
   if(toggle){toggle.textContent=enabled?'Ljud på':'Ljud av';toggle.setAttribute('aria-pressed',String(enabled))}
   if(test){test.disabled=soundTesting||audioPreparing;test.textContent=soundTesting?'Testar ljud…':'Testa ljud'}
-  for(const id of ['go','resume-pass'])if($('#'+id))$('#'+id).disabled=audioPreparing;
+  for(const id of ['go','resume-pass','pause-dialog-continue'])if($('#'+id))$('#'+id).disabled=audioPreparing;
   const message=soundStatusText();if(status&&status.textContent!==message)status.textContent=message;
 }
 function soundStatusText(){const enabled=soundEnabled();return soundTesting?'Startar provljudet…':soundTestMessage||
@@ -282,8 +329,10 @@ function download(text,filename){
   a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function importMarkup(){
+  const before=exerciseLog(state),merged=mergeExerciseHistory(before,importPreview.exerciseHistory);
+  const addedExercises=merged.reduce((n,r)=>n+r.done.length,0)-before.reduce((n,r)=>n+r.done.length,0);
   const result=mergeHistory(state.history,importPreview.history);
-  return `<div class="import-summary"><h3>Förhandsvisning</h3><p>${importPreview.history.length} pass i filen: <strong>${result.added} nya</strong>, ${result.duplicates} dubbletter. ${result.updated} uppföljningar kompletteras.</p><p class="note">Befintliga pass och besvarade uppföljningar behålls. Saknad passtid fylls i om den finns i filen.</p><label class="check"><span>Återställ även upplägget från filen<br><small>${importPreview.settings.stretch} s stretch · 3 × ${importPreview.settings.reps} repetitioner</small></span><input id="import-settings" type="checkbox"></label><div class="actions">${button('confirm-import','Importera de här uppgifterna','primary')}${button('cancel-import','Avbryt')}</div></div>`;
+  return `<div class="import-summary"><h3>Förhandsvisning</h3><p>${addedExercises} nya avklarade övningar läggs till i dagsloggen.</p><p>${importPreview.history.length} pass i filen: <strong>${result.added} nya</strong>, ${result.duplicates} dubbletter. ${result.updated} uppföljningar kompletteras.</p><p class="note">Befintliga pass och besvarade uppföljningar behålls. Saknad passtid fylls i om den finns i filen.</p><label class="check"><span>Återställ även upplägget från filen<br><small>${importPreview.settings.stretch} s stretch · 3 × ${importPreview.settings.reps} repetitioner</small></span><input id="import-settings" type="checkbox"></label><div class="actions">${button('confirm-import','Importera de här uppgifterna','primary')}${button('cancel-import','Avbryt')}</div></div>`;
 }
 function bindImport(){
   const file=$('#import-file');if(!file)return;
@@ -306,7 +355,7 @@ function bindImportActions(){
   $('#confirm-import').onclick=()=>{
     if(!importPreview)return;
     const result=mergeHistory(state.history,importPreview.history),restoreSettings=$('#import-settings').checked;
-    const nextState={...state,history:result.history,
+    const nextState={...state,history:result.history,exerciseHistory:mergeExerciseHistory(exerciseLog(state),importPreview.exerciseHistory),
       ...(restoreSettings?{settings:{...importPreview.settings},progressAfter:new Date().toISOString()}: {})};
     if(!save(nextState))return;
     state=nextState;importPreview=null;render('progress');
@@ -326,7 +375,7 @@ function renderSession(){
   app.innerHTML=heading(`Övning ${[...new Set(session.steps.map(s=>s.ei))].indexOf(t.ei)+1} av ${new Set(session.steps.map(s=>s.ei)).size}`,e.name)+dailyCounter()+`
     <div class="row wrap"><span class="pill">${t.side?t.side+' · ':''}${t.kind==='stretch'?`Omgång ${t.set} av ${t.sets}`:`Set ${t.set} av ${t.sets}`}</span><span class="note">Del ${session.index+1} av ${session.steps.length}</span></div>
     <div class="progressbar" role="progressbar" aria-label="Passets framsteg" aria-valuemin="0" aria-valuemax="${session.steps.length}" aria-valuenow="${finished}"><i style="width:${100*finished/session.steps.length}%"></i></div>
-    <div class="session-workspace">${imageButton(e,true)}<section class="timer"><p class="phase" id="phase" role="status">${phase}</p><div class="ring"><div class="ring-inner" role="timer" aria-live="off"><strong id="digits">${session.phase==='ready'?(t.kind==='stretch'?t.seconds:t.kind==='squat'&&session.settings.squatSeconds>0?session.settings.squatSeconds:t.reps):t.kind==='squat'&&session.phase==='manual'?session.rep:'—'}</strong><span id="timer-unit">${t.kind==='squat'?(session.settings.squatSeconds>0?'sekunder':'repetitioner'):session.phase==='ready'&&t.kind==='heel'?'repetitioner':'sekunder'}</span></div></div><p class="muted" id="count">${t.kind==='stretch'?'Andas lugnt':`Repetition ${session.rep} av ${t.reps}`}</p></section></div>
+    <div class="session-workspace">${imageButton(e,true)}<section class="timer"><p class="phase" id="phase" role="status">${phase}</p><div class="ring"><div class="ring-inner" role="timer" aria-live="off"><strong id="digits">${session.phase==='ready'?(t.kind==='stretch'?t.seconds:t.kind==='squat'&&session.settings.squatSeconds>0?session.settings.squatSeconds:t.reps):t.kind==='squat'&&session.phase==='manual'?session.rep:'—'}</strong><span id="pause-indicator" class="pause-indicator" aria-hidden="true" hidden>•••</span><span id="timer-unit">${t.kind==='squat'?(session.settings.squatSeconds>0?'sekunder':'repetitioner'):session.phase==='ready'&&t.kind==='heel'?'repetitioner':'sekunder'}</span></div></div><p class="muted" id="count">${t.kind==='stretch'?'Andas lugnt':`Repetition ${session.rep} av ${t.reps}`}</p></section></div>
     <div class="session-primary" id="session-controls">${controls()}</div>
     <div class="session-meta"><p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p><p class="note">${next?'Nästa: '+partLabel(next):((session.exerciseIds?.length??8)<8||session.skippedExerciseIds?.length)?'Sista delen av de valda övningarna':'Sista delen · sedan följer du upp passet'}</p></div>
     ${exerciseDone?'':`<div class="session-skip">${button('skip-exercise','Hoppa över övningen')}</div>`}
@@ -339,11 +388,11 @@ function renderSession(){
 function controls(){if(passPaused)return button('resume-pass','Fortsätt passet','primary');if(session.phase==='ready')return button('go','Starta övningen','primary');if(session.phase==='done')return button('next',session.index===session.steps.length-1?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):'Visa nästa övning','primary');if(session.phase==='manual')return `${button('rep',`Klar med repetition ${session.rep}`,'primary')}<p class="note">Tryck efter varje knäböj. Ingen tid är föreskriven i PDF:en.</p>`;return button('pause',running?'Pausa':'Fortsätt','primary')}
 function bindSession(){
   bindImages();bindSoundControls();const on=(id,f)=>{if($('#'+id))$('#'+id).onclick=f};
-  on('pause-break',pause);
+  on('pause-break',manualPause);
   on('skip-exercise',skipExercise);
-  on('resume-pass',()=>runWithSound(()=>{passPaused=false;wake();startClock();if(['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase))resume();else if(session.phase==='ready')startCurrentPart();else if(session.phase==='done'&&session.steps[session.index+1]?.ei!==step().ei&&session.steps[session.index+1])finishExerciseEnd();else if(session.phase==='done')nextPart();else{persistDraft();renderSession()}}));
+  on('resume-pass',resumePass);
   on('go',()=>runWithSound(()=>{wake();startCurrentPart()}));
-  on('pause',()=>{if(running)pause();else return runWithSound(()=>{wake();resume()})});
+  on('pause',()=>{if(running)manualPause();else return runWithSound(()=>{wake();resume()})});
   on('rep',()=>runWithSound(()=>{if(session.rep<step().reps){session.rep++;begin('manual')}else finishPart()}));
   on('next',()=>runWithSound(()=>{if(session.steps[session.index+1]&&session.steps[session.index+1].ei!==step().ei)finishExerciseEnd();else{wake();nextPart()}}));
   on('cancel',()=>{pause();cancelPrompt=true;renderSession()});
@@ -387,7 +436,7 @@ function finishTransition(){
 }
 function resume(){passPaused=false;startClock();deadline=performance.now()+remaining;running=true;lastSecond=Math.ceil(remaining/1000);clearInterval(timer);timer=setInterval(tick,60);persistDraft();renderSession();if(!['transition','exerciseEnd'].includes(session.phase))beep(['up','down','hold','rest','squat'].includes(session.phase)?session.phase:'start')}
 function pause(){soundAction++;audioPreparing=false;cancelSoundTest();passPaused=true;stopClock();if(running){remaining=Math.max(0,deadline-performance.now());running=false}clearInterval(timer);release();persistDraft();if(session)renderSession()}
-function paint(){if(!session)return;if(session.phase==='transition'){const target=session.nextPhase;$('#digits').textContent=target==='manual'?session.rep:target==='up'?1:target==='down'?step().lower:target==='squat'?session.settings.squatSeconds:step().seconds;$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}const timed=['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase);if(timed){const secs=Math.ceil(Math.max(0,running?deadline-performance.now():remaining)/1000);$('#digits').textContent=secs;$('#timer-unit').textContent='sekunder';$('.ring').style.setProperty('--sweep',Math.min(100,100*(1-(running?deadline-performance.now():remaining)/(duration*1000)))+'%');}}
+function paint(){if(!session)return;const shortPause=session.phase==='transition'||session.phase==='exerciseEnd'||(session.phase==='rest'&&duration<=5);$('#digits').hidden=shortPause;$('#timer-unit').hidden=shortPause;$('#pause-indicator').hidden=!shortPause;if(shortPause)$('.ring').style.setProperty('--sweep','0%');if(session.phase==='transition'){const target=session.nextPhase;$('#digits').textContent=target==='manual'?session.rep:target==='up'?1:target==='down'?step().lower:target==='squat'?session.settings.squatSeconds:step().seconds;$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}const timed=['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase);if(timed){const secs=Math.ceil(Math.max(0,running?deadline-performance.now():remaining)/1000);$('#digits').textContent=secs;$('#timer-unit').textContent='sekunder';$('.ring').style.setProperty('--sweep',shortPause?'0%':Math.min(100,100*(1-(running?deadline-performance.now():remaining)/(duration*1000)))+'%');}}
 function tick(){if(!session||!running)return;if(performance.now()>=deadline){running=false;clearInterval(timer);remaining=0;if(session.phase==='exerciseEnd')finishExerciseEnd();else if(session.phase==='transition')finishTransition();else if(session.phase==='up')begin('down',step().lower);else if(session.phase==='down'&&session.rep<step().reps){session.rep++;begin('up',1)}else if(session.phase==='squat'&&session.rep<step().reps){session.rep++;begin('squat')}else if(session.phase==='rest'){beep('restEnd');startCurrentPart()}else finishPart()}else{const second=Math.ceil(Math.max(0,deadline-performance.now())/1000);if(second!==lastSecond){lastSecond=second;if(['up','down','hold','rest','squat'].includes(session.phase)&&second>0)beep(session.phase+'Tick')}paint()}}
 function finishPart(){
   running=false;clearInterval(timer);session.phase='done';rememberCompletedExercises();persistDraft();
@@ -410,11 +459,17 @@ function nextPart(){startClock();const old=step();session.index++;session.rep=1;
       stopClock();release();session=null;passPaused=false;render('home');window.scrollTo(0,0);return;
     }
     completed={id:crypto.randomUUID(),at:new Date().toISOString(),day:dayKey(),settings:session.settings,signature:signature(session.settings),next:null,durationMs:passTime()};stopClock();session=null;persistDraft();release();location.hash='complete';render('complete');return}if(step().ei===old.ei&&step().set!==old.set&&session.settings.rest>0)begin('rest',session.settings.rest);else{startCurrentPart();window.scrollTo(0,0)}}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDailyCounter();if(document.hidden)cancelSoundTest();if(document.hidden&&session){pause();notice('Passet pausades när du lämnade appen. Fortsätt när du är redo.')}});
-window.addEventListener('pagehide',()=>{cancelSoundTest();if(session)pause()});window.addEventListener('beforeunload',e=>{if((session||completed)&&!persistDraft()){e.preventDefault();e.returnValue=''}});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){cancelSoundTest();pauseForBackground()}
+  else{refreshDailyCounter();showPauseDialog()}
+});
+window.addEventListener('pagehide',()=>{cancelSoundTest();pauseForBackground()});
+window.addEventListener('pageshow',()=>showPauseDialog());
+window.addEventListener('beforeunload',e=>{if((session||completed)&&!persistDraft()){e.preventDefault();e.returnValue=''}});
 window.addEventListener('hashchange',()=>{if(!session)render(undefined,true)});
 // Keep the completion questionnaire until it is answered, even if navigation changes.
 window.addEventListener('hashchange',()=>{if(completed&&!session)render('complete')});
+bindPauseDialog();
 loadDraft();
 setInterval(()=>{refreshDailyCounter();if(session&&activeSince!==null){persistDraft();if($('#elapsed'))$('#elapsed').textContent=formatDuration(passTime())}},1000);
 render();if(unreadStorage!==null)showRecovery();

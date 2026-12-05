@@ -1,4 +1,4 @@
-import {defaults, validSettings, signature, plan, dayKey, preparationSeconds} from './model.js';
+import {defaults, validSettings, signature, plan, dayKey, preparationSeconds, mergeExerciseHistory} from './model.js';
 
 const feelings = ['good', 'hard', 'pain'];
 const timedPhases = ['up', 'down', 'hold', 'rest', 'squat', 'exerciseEnd', 'transition'];
@@ -32,13 +32,21 @@ export function checkedRecord(value, pending = false) {
     ...(value.durationMs === undefined ? {} : {durationMs: value.durationMs})};
 }
 
+function checkedExerciseHistory(rows){
+  if(!Array.isArray(rows)||rows.length>10000)throw Error('Ogiltig övningshistorik.');
+  for(const row of rows)if(!row||!validDay(row.day)||!Array.isArray(row.done)||row.done.length>8||row.done.some(ei=>!Number.isInteger(ei)||ei<0||ei>7))throw Error('Filen innehåller övningshistorik som inte kan läsas.');
+  return mergeExerciseHistory([],rows);
+}
 export function parseBackup(text) {
   let value;
   try { value = JSON.parse(text); } catch { throw Error('Filen är inte en giltig JSON-säkerhetskopia.'); }
   if (!value || value.version !== 1 || !Array.isArray(value.history) || value.history.length > 10000) {
     throw Error('Välj en historikfil exporterad från Rehab-appen (version 1).');
   }
-  return {version: 1, settings: checkedSettings(value.settings), history: value.history.map(x => checkedRecord(x))};
+  const history=value.history.map(x=>checkedRecord(x));
+  const exercises=checkedExerciseHistory(value.exerciseHistory??[]);
+  const legacy=value.dailyExercises?checkedExerciseHistory([value.dailyExercises]):[];
+  return {version:1,settings:checkedSettings(value.settings),history,exerciseHistory:mergeExerciseHistory(exercises,[...legacy,...history.map(record=>({day:record.day,done:[0,1,2,3,4,5,6,7]}))])};
 }
 
 // Existing answers win; a backup may fill in a previously unanswered follow-up.

@@ -25,13 +25,14 @@ export function plan(s,selection=null){
   const a=[];validExerciseOrder(s.order).filter(ei=>selection===null||selection.includes(ei)).forEach(ei=>{const e=exercises[ei];const sets=e.kind==='stretch'?(e.round?s.rounds:1):3;for(let set=1;set<=sets;set++){const sides=e.side?(ei===1||s.both?['Vänster','Höger']:['Vald sida']):[''];for(const side of sides)a.push({ei,set,sets,side,kind:e.kind,seconds:s.stretch,reps:s.reps,lower:s.lower,...(e.kind==='squat'?{squatSeconds:s.squatSeconds??10}:{})});}});return a}
 export function proposal(s){if(s.stretch<60)return {key:'stretch',value:Math.min(60,s.stretch+5),label:`Stretch: ${s.stretch} → ${Math.min(60,s.stretch+5)} sekunder`};if(s.reps<15)return {key:'reps',value:s.reps+1,label:`Repetitioner per set: ${s.reps} → ${s.reps+1}`};if(s.lower<5)return {key:'lower',value:s.lower+1,label:`Tåhävning, sänkning: ${s.lower} → ${s.lower+1} sekunder`};return null}
 export function eligible(state,today=dayKey()){const h=state.history.filter(x=>x.signature===signature(state.settings)&&(!state.progressAfter||x.at>state.progressAfter));const days=new Set(h.filter(x=>x.feel==='good'&&x.next==='good'&&x.day<today).map(x=>x.day));return days.size>=3&&!!proposal(state.settings)}
-export function fresh(){return {version:1,settings:{...defaults,order:[...defaults.order]},history:[],progressAfter:null}}
+export function fresh(){return {version:1,settings:{...defaults,order:[...defaults.order]},history:[],exerciseHistory:[],progressAfter:null}}
 
 // Count complete exercises, never individual sets or sides. Daily progress is
 // separate from pass history: an interrupted pass still is not a completed pass.
 export function dailyExerciseProgress(state,{active=null,completed=null,today=dayKey()}={}){
   const done=new Set();
   const stored=state.dailyExercises;
+  for(const entry of state.exerciseHistory??[])if(entry?.day===today&&Array.isArray(entry.done))for(const ei of entry.done)if(Number.isInteger(ei)&&ei>=0&&ei<exercises.length)done.add(ei);
   if(stored?.day===today&&Array.isArray(stored.done)){
     for(const ei of stored.done)if(Number.isInteger(ei)&&ei>=0&&ei<exercises.length)done.add(ei);
   }
@@ -51,4 +52,21 @@ export function dailyExerciseProgress(state,{active=null,completed=null,today=da
 export function remainingExerciseIds(state,options={}){
   const {done}=dailyExerciseProgress(state,options);
   return validExerciseOrder(state.settings.order).filter(ei=>!done.includes(ei));
+}
+
+// One row per local calendar day. Repeating an exercise never inflates its
+// daily count, and re-adding work does not erase the fact it was performed.
+export function mergeExerciseHistory(existing=[],incoming=[]){
+  const days=new Map();
+  for(const row of [...(Array.isArray(existing)?existing:[]),...(Array.isArray(incoming)?incoming:[])]){
+    if(!row||typeof row.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(row.day)||!Number.isFinite(Date.parse(row.day+'T12:00:00'))||dayKey(new Date(row.day+'T12:00:00'))!==row.day||!Array.isArray(row.done))continue;
+    const done=days.get(row.day)??new Set();
+    row.done.forEach(ei=>{if(Number.isInteger(ei)&&ei>=0&&ei<exercises.length)done.add(ei)});
+    if(done.size)days.set(row.day,done);
+  }
+  return [...days].sort(([a],[b])=>a.localeCompare(b)).map(([day,done])=>({day,done:[...done].sort((a,b)=>a-b)}));
+}
+export function exerciseLog(state){
+  const legacy=state.dailyExercises;
+  return mergeExerciseHistory(state.exerciseHistory,[...(legacy?[legacy]:[]),...(state.history??[]).map(record=>({day:record.day,done:exercises.map((_,ei)=>ei)}))]);
 }

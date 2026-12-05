@@ -130,3 +130,20 @@ dialog .dialog-image{height:auto;max-height:65vh;object-fit:contain;background:#
 
 .session-skip{margin:8px 0}
 .session-skip button{width:100%;min-height:44px;padding:8px 12px;font-size:14px}
+
+.ring .pause-indicator{font-size:36px;line-height:1;letter-spacing:.16em;color:var(--green)}
+dialog.pause-lightbox{width:min(440px,calc(100% - 32px));padding:24px}
+.pause-lightbox p{margin:16px 0;color:var(--muted)}
+.pause-lightbox .actions{flex-wrap:wrap}
+.pause-lightbox .actions button{min-width:140px}
+
+.day.partial b{background:#f2cc70;color:#59420d;border-color:#c9952c}
+.week-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 16px;margin:12px 0 0;font-size:11px}
+.exercise-log-entry summary{font-size:15px}
+.exercise-log-entry small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.exercise-log-count{display:grid;place-items:center;min-width:36px;height:36px;border-radius:50%;background:#f2cc70;color:#59420d;font-weight:700;flex-shrink:0}
+.exercise-log-entry.complete .exercise-log-count{background:var(--green);color:white}
+.exercise-log-entry ul{list-style:none;padding:0 0 0 50px;margin:10px 0;font-size:14px}
+.exercise-log-entry li{padding:4px 0}
+
+.day.partial.today b{outline-color:#bf8c20}
