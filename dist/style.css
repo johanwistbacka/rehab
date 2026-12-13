@@ -176,12 +176,13 @@ button,a,summary,input,select{touch-action:manipulation}
 .session-data .ring.is-paused{background:#c44740}
 .session-primary{display:none}
 
-/* Fade only the outgoing pose; the next image is already underneath it. */
-.session-workspace .pose-preview .pose-outgoing{position:absolute;inset:0;pointer-events:none;animation:pose-crossfade 300ms ease-in-out forwards}
-@keyframes pose-crossfade{from{opacity:1}to{opacity:0}}
+/* The decoded old image stays opaque beneath the incoming image. */
+.session-workspace .pose-preview .pose-outgoing{position:absolute;inset:0;pointer-events:none}
+.session-workspace .pose-preview .pose-incoming{position:relative;animation:pose-crossfade 300ms ease-in-out forwards}
+@keyframes pose-crossfade{from{opacity:0}to{opacity:1}}
 @property --ring-color{syntax:'<color>';inherits:false;initial-value:#48766d}
 @property --ring-track{syntax:'<color>';inherits:false;initial-value:#48766d22}
 .session-data .ring{--ring-color:var(--green);--ring-track:#48766d22;background:conic-gradient(var(--ring-color) var(--sweep,0%),var(--ring-track) 0);transition:--ring-color 250ms ease,--ring-track 250ms ease}
 .session-data .ring.is-preparing{--ring-color:#e5a02c;--ring-track:#e5a02c;background:conic-gradient(var(--ring-color) var(--sweep,0%),var(--ring-track) 0)}
 .session-data .ring.is-paused{--ring-color:#c44740;--ring-track:#c44740;background:conic-gradient(var(--ring-color) var(--sweep,0%),var(--ring-track) 0)}
-@media(prefers-reduced-motion:reduce){.session-workspace .pose-preview .pose-outgoing{display:none;animation:none}.session-data .ring{transition:none}}
+@media(prefers-reduced-motion:reduce){.session-workspace .pose-preview .pose-outgoing{display:none}.session-workspace .pose-preview .pose-incoming{animation:none}.session-data .ring{transition:none}}

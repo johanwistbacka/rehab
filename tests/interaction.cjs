@@ -52,12 +52,32 @@ async function main(){
     b.advance(1000);assert.equal(b.d.querySelector('#enlarge-image'),image);assert.equal(b.d.querySelector('.pose-outgoing'),null);
     b.advance(1000);assert.equal(b.h.session.phase,'transition');assert.equal(b.h.remaining,1000);
     const next=b.d.querySelector('#enlarge-image'),outgoing=next.querySelector('.pose-outgoing');
-    assert.notEqual(next,image);assert.ok(outgoing);assert.equal(outgoing.getAttribute('aria-hidden'),'true');assert.equal(next.querySelector('.pose-frames:not(.pose-outgoing)').getAttribute('aria-label'),'Tåhävningar: Sänk hälarna');
-    outgoing.dispatchEvent(new b.w.Event('animationend'));assert.equal(next.querySelector('.pose-outgoing'),null);
+    assert.equal(next,image);assert.ok(outgoing);assert.equal(outgoing.getAttribute('aria-hidden'),'true');assert.equal(next.querySelector('.pose-frames:not(.pose-outgoing)').getAttribute('aria-label'),'Tåhävningar: Sänk hälarna');
+    next.querySelector('.pose-incoming').dispatchEvent(new b.w.Event('animationend'));assert.equal(next.querySelector('.pose-outgoing'),null);
     b.click('pause');assert.equal(b.d.querySelector('.ring'),ring);assert.equal(ring.dataset.state,'paused');assert.equal(b.d.querySelector('#enlarge-image'),next);
     b.click('resume-pass');assert.equal(ring.dataset.state,'automatic-pause');b.advance(1000);assert.equal(ring.dataset.state,'active');assert.equal(b.d.querySelector('#enlarge-image'),next);
     b.w.matchMedia=()=>({matches:true});b.advance(3000);assert.equal(b.h.session.phase,'transition');assert.equal(b.d.querySelector('.pose-outgoing'),null);b.close();
     console.log('PASS: poses crossfade only on change, retain stable image and ring nodes, clean outgoing frames, preserve timing and respect reduced motion');
+  }
+
+  {
+    const b=boot();b.w.matchMedia=()=>({matches:false});b.click('start');
+    const image=b.d.querySelector('#enlarge-image'),pixels=image.querySelector('img'),workspace=image.parentNode;
+    const observer=new b.w.MutationObserver(()=>{});observer.observe(b.d.querySelector('#app'),{childList:true,subtree:true});
+    b.click('go');b.advance(1000);b.click('pause');b.click('resume-pass');
+    assert.equal(pixels.isConnected,true);assert.equal(image.parentNode,workspace);
+    for(const record of observer.takeRecords())for(const removed of record.removedNodes)assert.ok(removed!==pixels&&!removed.contains?.(pixels),'decoded image must never be detached for unchanged poses');
+    observer.disconnect();
+    const pending=[];b.w.HTMLImageElement.prototype.decode=function(){return new Promise((resolve,reject)=>pending.push({resolve,reject,img:this}))};
+    b.advance(1000);assert.equal(pending.length,1);assert.equal(pixels.isConnected,true);assert.equal(image.querySelector('.pose-incoming'),null);
+    b.advance(1000);assert.equal(b.h.session.phase,'down');assert.equal(pixels.isConnected,true);assert.equal(pending.length,1);
+    pending.shift().resolve();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(pixels.isConnected,true);assert.equal(image.querySelector('.pose-outgoing img'),pixels);assert.ok(image.querySelector('.pose-incoming'));
+    image.querySelector('.pose-incoming').dispatchEvent(new b.w.Event('animationend'));assert.equal(pixels.isConnected,false);assert.equal(image.querySelectorAll('.pose-frames').length,1);
+    const visible=image.querySelector('img');b.advance(3000);assert.equal(pending.length,1);pending.shift().reject();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(visible.isConnected,true);assert.equal(pending.length,1);assert.ok(pending[0].img.src.includes('/illustrations/'));
+    pending.shift().reject();await new Promise(resolve=>setImmediate(resolve));assert.equal(visible.isConnected,true);assert.equal(image.querySelector('.pose-incoming'),null);
+    b.close();console.log('PASS: unchanged decoded images stay connected; slow decoding and failed sources never remove the last visible pose or alter exercise timing');
   }
 
   const {fresh}=await import('../dist/model.js');

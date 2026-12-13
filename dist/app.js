@@ -346,29 +346,52 @@ function partLabel(t){const e=exercises[t.ei];return `${e.name}${t.side?' · '+t
 function shortSetRest(){return session.phase==='rest'&&duration<=5}
 function previewPhase(){return session.phase==='transition'?session.nextPhase:step().kind==='heel'?'up':step().kind==='squat'?(session.settings.squatSeconds>0?'squat':'manual'):'hold'}
 function phaseSeconds(phase){return phase==='up'?1:phase==='down'?step().lower:phase==='squat'?session.settings.squatSeconds:phase==='hold'?step().seconds:session.rep}
-// Keep unchanged visuals mounted; only changing poses need a crossfade.
-function restoreSessionVisuals(previousImage,previousRing){
-  const image=$('#enlarge-image');
-  if(previousImage&&image){
-    const same=previousImage.dataset.image===image.dataset.image&&previousImage.dataset.pose===image.dataset.pose;
-    if(same)image.replaceWith(previousImage);
-    else if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
-      const outgoing=previousImage.querySelector('.pose-frames:not(.pose-outgoing)')?.cloneNode(true);
-      if(outgoing){
-        outgoing.classList.add('pose-outgoing');outgoing.setAttribute('aria-hidden','true');outgoing.removeAttribute('role');outgoing.removeAttribute('aria-label');
-        outgoing.addEventListener('animationend',()=>outgoing.remove(),{once:true});
-        image.append(outgoing);
+// Update the live tree in place: detaching a decoded image can blank it in iOS.
+function syncSessionAttributes(live,next){
+  for(const attr of [...live.attributes])if(!next.hasAttribute(attr.name))live.removeAttribute(attr.name);
+  for(const attr of next.attributes)if(live.getAttribute(attr.name)!==attr.value)live.setAttribute(attr.name,attr.value);
+}
+function updateSessionImage(live,next){
+  const same=live.dataset.image===next.dataset.image&&live.dataset.pose===next.dataset.pose;
+  syncSessionAttributes(live,next);
+  if(same)return;
+  const incoming=next.querySelector('.pose-frames'),version=(live.poseVersion??0)+1;
+  live.poseVersion=version;
+  const show=()=>{
+    if(!live.isConnected||live.poseVersion!==version)return;
+    const outgoing=live.querySelector('.pose-frames:not(.pose-outgoing)');
+    live.querySelectorAll('.pose-outgoing').forEach(node=>node.remove());
+    if(!outgoing||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){live.replaceChildren(...next.childNodes);return}
+    outgoing.classList.remove('pose-incoming');outgoing.classList.add('pose-outgoing');
+    outgoing.setAttribute('aria-hidden','true');outgoing.removeAttribute('role');outgoing.removeAttribute('aria-label');
+    incoming.classList.add('pose-incoming');live.append(incoming);
+    incoming.addEventListener('animationend',()=>{outgoing.remove();incoming.classList.remove('pose-incoming')},{once:true});
+  };
+  const images=[...incoming.querySelectorAll('img')];
+  // Decode before replacing anything visible, even when the sprite is cached.
+  if(images.some(img=>typeof img.decode==='function')){
+    Promise.all(images.map(async img=>{
+      try{await img.decode()}catch{
+        img.src=illustrationPath(exercises[Number(next.dataset.image)]);img.style.width='100%';img.style.transform='none';img.classList.add('pose-fallback');
+        await img.decode();
       }
-    }
+    })).then(show).catch(()=>{/* Keep the visible pose if both image sources fail. */});
+  }else show();
+}
+function syncSessionDOM(live,next){
+  const children=[...next.childNodes];
+  for(let i=0;i<children.length;i++){
+    const wanted=children[i],current=live.childNodes[i];
+    if(!current){live.append(wanted);continue}
+    if(current.nodeType!==wanted.nodeType||current.nodeName!==wanted.nodeName){current.replaceWith(wanted);continue}
+    if(current.nodeType===Node.TEXT_NODE){if(current.textContent!==wanted.textContent)current.textContent=wanted.textContent;continue}
+    if(current.nodeType!==Node.ELEMENT_NODE)continue;
+    if(wanted.id==='enlarge-image'&&current.id==='enlarge-image'){updateSessionImage(current,wanted);continue}
+    syncSessionAttributes(current,wanted);syncSessionDOM(current,wanted);
   }
-  const ring=$('.session-data .ring');
-  if(previousRing&&ring){
-    previousRing.id=ring.id;previousRing.setAttribute('aria-label',ring.getAttribute('aria-label'));
-    previousRing.innerHTML=ring.innerHTML;ring.replaceWith(previousRing);
-  }
+  while(live.childNodes.length>children.length)live.lastChild.remove();
 }
 function renderSession(){
-  const previousImage=$('#enlarge-image'),previousRing=$('.session-data .ring');
   const t=step(),e=exercises[t.ei],next=session.steps[session.index+1];
   preloadPoses();
   $('#nav').hidden=true;app.classList.add('session-view');
@@ -380,7 +403,8 @@ function renderSession(){
   const ringId=passPaused?'resume-pass':session.phase==='ready'?'go':session.phase==='done'?'next':session.phase==='manual'?'rep':'pause';
   const ringLabel=passPaused?'Fortsätt passet':session.phase==='ready'?'Starta övningen':session.phase==='done'?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):session.phase==='manual'?'Klar med repetitionen':'Pausa passet';
   const ringAction=passPaused||session.phase==='ready'?'▶':session.phase==='done'?'✓':session.phase==='manual'?'✓':'Ⅱ';
-  app.innerHTML=`<h1 tabindex="-1">${esc(e.name)}</h1>`+`
+  const view=document.createElement('template');
+  view.innerHTML=`<h1 tabindex="-1">${esc(e.name)}</h1>`+`
     <div class="session-workspace">${imageButton(e,true)}<p class="phase" id="phase" role="status">${phase}</p>
     <section class="session-data" aria-label="Övningens framsteg">
       <table class="session-table"><tbody>
@@ -398,7 +422,7 @@ function renderSession(){
     <details class="session-options"><summary>Fler alternativ och ljud</summary>${dailyCounter()}<p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p>${soundControls()}<div class="actions wrap">${button('cancel','Avbryt pass','danger')}</div></details>
     <div id="cancel-prompt">${cancelPrompt?`<div class="card"><p>Avbryta passet? Det räknas då inte som genomfört.</p><div class="actions">${button('confirm-cancel','Ja, avbryt','danger')}${button('keep','Stanna kvar')}</div></div>`:''}</div>
     ${imageDialog()}`;
-  restoreSessionVisuals(previousImage,previousRing);
+  syncSessionDOM(app,view.content);
   bindSession();paint();iconBadge.sync(dailyProgress().remaining);
 }
 function bindSession(){
