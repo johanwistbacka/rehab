@@ -45,6 +45,21 @@ function soundFixture(deferred=false){
   return {AudioContext,contexts,release(){hold=false;waiting.splice(0).forEach(fn=>fn())}};
 }
 async function main(){
+  {
+    const b=boot();b.w.matchMedia=()=>({matches:false});b.click('start');
+    const image=b.d.querySelector('#enlarge-image'),ring=b.d.querySelector('.ring');
+    b.click('go');assert.equal(b.d.querySelector('#enlarge-image'),image);assert.equal(b.d.querySelector('.ring'),ring);
+    b.advance(1000);assert.equal(b.d.querySelector('#enlarge-image'),image);assert.equal(b.d.querySelector('.pose-outgoing'),null);
+    b.advance(1000);assert.equal(b.h.session.phase,'transition');assert.equal(b.h.remaining,1000);
+    const next=b.d.querySelector('#enlarge-image'),outgoing=next.querySelector('.pose-outgoing');
+    assert.notEqual(next,image);assert.ok(outgoing);assert.equal(outgoing.getAttribute('aria-hidden'),'true');assert.equal(next.querySelector('.pose-frames:not(.pose-outgoing)').getAttribute('aria-label'),'Tåhävningar: Sänk hälarna');
+    outgoing.dispatchEvent(new b.w.Event('animationend'));assert.equal(next.querySelector('.pose-outgoing'),null);
+    b.click('pause');assert.equal(b.d.querySelector('.ring'),ring);assert.equal(ring.dataset.state,'paused');assert.equal(b.d.querySelector('#enlarge-image'),next);
+    b.click('resume-pass');assert.equal(ring.dataset.state,'automatic-pause');b.advance(1000);assert.equal(ring.dataset.state,'active');assert.equal(b.d.querySelector('#enlarge-image'),next);
+    b.w.matchMedia=()=>({matches:true});b.advance(3000);assert.equal(b.h.session.phase,'transition');assert.equal(b.d.querySelector('.pose-outgoing'),null);b.close();
+    console.log('PASS: poses crossfade only on change, retain stable image and ring nodes, clean outgoing frames, preserve timing and respect reduced motion');
+  }
+
   const {fresh}=await import('../dist/model.js');
   {
     const b=boot({now:'2026-12-11T10:00:00'});b.click('start');let guard=0;

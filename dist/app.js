@@ -346,7 +346,29 @@ function partLabel(t){const e=exercises[t.ei];return `${e.name}${t.side?' · '+t
 function shortSetRest(){return session.phase==='rest'&&duration<=5}
 function previewPhase(){return session.phase==='transition'?session.nextPhase:step().kind==='heel'?'up':step().kind==='squat'?(session.settings.squatSeconds>0?'squat':'manual'):'hold'}
 function phaseSeconds(phase){return phase==='up'?1:phase==='down'?step().lower:phase==='squat'?session.settings.squatSeconds:phase==='hold'?step().seconds:session.rep}
+// Keep unchanged visuals mounted; only changing poses need a crossfade.
+function restoreSessionVisuals(previousImage,previousRing){
+  const image=$('#enlarge-image');
+  if(previousImage&&image){
+    const same=previousImage.dataset.image===image.dataset.image&&previousImage.dataset.pose===image.dataset.pose;
+    if(same)image.replaceWith(previousImage);
+    else if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+      const outgoing=previousImage.querySelector('.pose-frames:not(.pose-outgoing)')?.cloneNode(true);
+      if(outgoing){
+        outgoing.classList.add('pose-outgoing');outgoing.setAttribute('aria-hidden','true');outgoing.removeAttribute('role');outgoing.removeAttribute('aria-label');
+        outgoing.addEventListener('animationend',()=>outgoing.remove(),{once:true});
+        image.append(outgoing);
+      }
+    }
+  }
+  const ring=$('.session-data .ring');
+  if(previousRing&&ring){
+    previousRing.id=ring.id;previousRing.setAttribute('aria-label',ring.getAttribute('aria-label'));
+    previousRing.innerHTML=ring.innerHTML;ring.replaceWith(previousRing);
+  }
+}
 function renderSession(){
+  const previousImage=$('#enlarge-image'),previousRing=$('.session-data .ring');
   const t=step(),e=exercises[t.ei],next=session.steps[session.index+1];
   preloadPoses();
   $('#nav').hidden=true;app.classList.add('session-view');
@@ -376,6 +398,7 @@ function renderSession(){
     <details class="session-options"><summary>Fler alternativ och ljud</summary>${dailyCounter()}<p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p>${soundControls()}<div class="actions wrap">${button('cancel','Avbryt pass','danger')}</div></details>
     <div id="cancel-prompt">${cancelPrompt?`<div class="card"><p>Avbryta passet? Det räknas då inte som genomfört.</p><div class="actions">${button('confirm-cancel','Ja, avbryt','danger')}${button('keep','Stanna kvar')}</div></div>`:''}</div>
     ${imageDialog()}`;
+  restoreSessionVisuals(previousImage,previousRing);
   bindSession();paint();iconBadge.sync(dailyProgress().remaining);
 }
 function bindSession(){
