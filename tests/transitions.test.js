@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {defaults,plan,preparationSeconds} from '../dist/model.js';
+import {defaults,plan,preparationSeconds,dayKey,sessionCompletionDate} from '../dist/model.js';
 
 // Exercise the app's timer functions with a controlled clock, without real waits.
 const source=readFileSync(new URL('../dist/app.js',import.meta.url),'utf8');
@@ -10,12 +10,12 @@ const timerCode=source.slice(source.indexOf('function begin('),source.indexOf("d
 function boot(index=0){
   let now=0;
   const session={settings:{...defaults},steps:plan(defaults),index,rep:1,phase:'ready'};
-  const ctx=vm.createContext({preparationSeconds,session,remaining:0,duration:0,deadline:0,running:false,lastSecond:-1,timer:null,passPaused:false,soundAction:0,audioPreparing:false,
+  const ctx=vm.createContext({preparationSeconds,dayKey,sessionCompletionDate,session,remaining:0,duration:0,deadline:0,running:false,lastSecond:-1,timer:null,passPaused:false,soundAction:0,audioPreparing:false,
     performance:{now:()=>now},setInterval:()=>1,clearInterval(){},startClock(){},stopClock(){},cancelSoundTest(){},release(){},
     persistDraft(){},rememberCompletedExercises(){},renderSession(){},beep(){},step:()=>session.steps[session.index],
-    $:()=>({style:{setProperty(){}},textContent:''}),window:{scrollTo(){}},
+    $:()=>({style:{setProperty(){}},classList:{toggle(){}},textContent:''}),window:{scrollTo(){}},
   });
-  vm.runInContext(timerCode,ctx);
+  vm.runInContext(source.slice(source.indexOf('function shortSetRest('),source.indexOf('function renderSession('))+timerCode,ctx);
   return {ctx,advance(ms){now+=ms;ctx.tick()}};
 }
 test('heel raises get a full preparation second before each movement without shortening prescribed times',()=>{

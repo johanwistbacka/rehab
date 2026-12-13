@@ -70,3 +70,10 @@ export function exerciseLog(state){
   const legacy=state.dailyExercises;
   return mergeExerciseHistory(state.exerciseHistory,[...(legacy?[legacy]:[]),...(state.history??[]).map(record=>({day:record.day,done:exercises.map((_,ei)=>ei)}))]);
 }
+
+// Follow-up answers may arrive days later. Never use the response date as
+// the training date. Legacy terminal drafts only have their original start.
+export function sessionCompletionDate(session){
+  if(session.finishedAt&&session.finishedDay)return {at:session.finishedAt,day:session.finishedDay};
+  return {at:session.started,day:dayKey(new Date(session.started))};
+}

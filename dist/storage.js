@@ -90,6 +90,9 @@ export function restoreDraft(text) {
   const phases = ['ready', 'done', 'rest', 'exerciseEnd', 'transition', ...(step.kind === 'heel' ? ['up', 'down'] : step.kind === 'stretch' ? ['hold'] : settings.squatSeconds>0?['squat']:['manual'])];
   if(raw.phase==='exerciseEnd'&&steps[raw.index+1]?.ei===step.ei)throw Error('Övningen är inte klar.');
   if (!phases.includes(raw.phase)) throw Error('Felaktig passfas.');
+  if(raw.finishedAt!==undefined||raw.finishedDay!==undefined){
+    if(!validDate(raw.finishedAt)||!validDay(raw.finishedDay)||raw.index!==steps.length-1||!['done','exerciseEnd'].includes(raw.phase))throw Error('Felaktigt slutdatum för passet.');
+  }
   if (raw.phase === 'transition' && !(step.kind === 'heel' ? ['up','down'] : step.kind === 'stretch' ? ['hold'] : settings.squatSeconds>0?['squat']:['manual']).includes(raw.nextPhase)) throw Error('Felaktigt nästa steg.');
   if (timedPhases.includes(raw.phase)) {
     let expected = raw.phase==='exerciseEnd'?3:raw.phase==='transition'?preparationSeconds(raw.nextPhase,settings):raw.phase==='up'?1 : raw.phase === 'down' ? settings.lower : raw.phase === 'hold' ? settings.stretch : raw.phase === 'squat' ? settings.squatSeconds : settings.rest;
@@ -97,7 +100,7 @@ export function restoreDraft(text) {
     if(raw.phase==='transition'&&expected===5&&value.duration===1)expected=1;
     if (value.duration !== expected || !nonnegative(value.remaining) || value.remaining > expected * 1000) throw Error('Felaktig timer.');
   }
-  return {session: {settings, steps, ...(raw.skippedExerciseIds===undefined?{}:{skippedExerciseIds:[...raw.skippedExerciseIds]}), ...(raw.exerciseIds===undefined?{}:{exerciseIds:[...raw.exerciseIds]}), index: raw.index, rep: raw.rep, phase: raw.phase, ...(raw.phase === 'transition' ? {nextPhase: raw.nextPhase} : {}), started: raw.started},
+  return {session: {settings, steps, ...(raw.finishedAt===undefined?{}:{finishedAt:raw.finishedAt,finishedDay:raw.finishedDay}), ...(raw.skippedExerciseIds===undefined?{}:{skippedExerciseIds:[...raw.skippedExerciseIds]}), ...(raw.exerciseIds===undefined?{}:{exerciseIds:[...raw.exerciseIds]}), index: raw.index, rep: raw.rep, phase: raw.phase, ...(raw.phase === 'transition' ? {nextPhase: raw.nextPhase} : {}), started: raw.started},
     remaining: value.remaining ?? 0, duration: value.duration ?? 0, elapsedMs: value.elapsedMs};
 }
 

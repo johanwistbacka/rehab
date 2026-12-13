@@ -1,4 +1,4 @@
-import {defaults,exercises,dayKey,validSettings,signature,plan,proposal,eligible,fresh,dailyExerciseProgress,validExerciseOrder,remainingExerciseIds,preparationSeconds,exerciseLog,mergeExerciseHistory} from './model.js';
+import {defaults,exercises,dayKey,validSettings,signature,plan,proposal,eligible,fresh,dailyExerciseProgress,validExerciseOrder,remainingExerciseIds,preparationSeconds,exerciseLog,mergeExerciseHistory,sessionCompletionDate} from './model.js';
 import {parseBackup,mergeHistory,restoreDraft,estimatedSeconds,formatDuration} from './storage.js';
 import {SoundPlayer} from './sound.js';
 import {BadgeController} from './badge.js';
@@ -88,7 +88,7 @@ function poseMarkup(e,pose){
   return `<span class="pose-frames ${pose.frames.length>1?'pose-pair':''}" style="--pose-count:${pose.frames.length}" role="img" aria-label="${esc(e.name+': '+pose.label)}">${pose.frames.map(frame=>`<span class="pose-frame"><img class="pose-image" src="${pose.src}" alt="" decoding="sync" style="width:${pose.columns*100}%;transform:translateX(-${100*frame/pose.columns}%)"></span>`).join('')}</span>`;
 }
 function imageButton(e,inSession=false){
-  if(inSession){const pose=exercisePose(e,session.phase,session.nextPhase);return `<button type="button" id="enlarge-image" class="image-preview pose-preview" data-image="${e.img}" data-pose="${pose.frames.join(',')}" aria-label="Förstora illustration: ${esc(e.name+', '+pose.label)}">${poseMarkup(e,pose)}<span class="pose-caption">${pose.label}</span><span>Förstora ↗</span></button>`}
+  if(inSession){const pose=exercisePose(e,session.phase==='ready'||shortSetRest()?'transition':session.phase,previewPhase());return `<button type="button" id="enlarge-image" class="image-preview pose-preview" data-image="${e.img}" data-pose="${pose.frames.join(',')}" aria-label="Förstora illustration: ${esc(e.name+', '+pose.label)}">${poseMarkup(e,pose)}<span class="pose-caption">${pose.label}</span><span>Förstora ↗</span></button>`}
 
   const pose=allPoses(e);
   return `<button type="button" class="image-preview pose-preview" data-image="${e.img}" aria-label="Visa alla bildlägen: ${esc(e.name)}">${poseMarkup(e,pose)}<span class="pose-caption">${pose.label}</span><span>Förstora och välj läge ↗</span></button>`;
@@ -221,7 +221,7 @@ function settings(){const s=state.settings;return heading('Ditt upplägg','Gör 
 function render(view=location.hash.slice(1)||'home',focus=false){if(completed&&!session)view='complete';if(view==='complete'&&!completed)view='home';if(session){renderSession();return}closePauseDialog();app.classList.remove('session-view');current=['home','program','progress','settings','follow','complete'].includes(view)?view:'home';$('#nav').hidden=false;app.innerHTML=current==='program'?program():current==='progress'?progress():current==='settings'?settings():current==='follow'?follow():current==='complete'?complete():home();$('#nav').querySelectorAll('a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});bind();if(focus)app.querySelector('h1')?.focus()}
 function follow(){const x=pending().at(-1);return heading('Uppföljning',x?'Hur kändes dagen efter?':'Alla pass är uppföljda.',x?`Passet ${dateLabel(x.day)}. Ditt svar hjälper dig att bedöma nästa steg.`:'')+(x?choices('next'):'<a href="#home" class="button">Till hem</a>')}
 function choices(prefix){return `<div class="choices">${button(prefix+'-good','Kändes bra')}${button(prefix+'-hard','Trött eller ansträngd')}${button(prefix+'-pain','Besvär eller mer ont')}</div><p class="note divider">Vid besvär föreslår appen ingen ökning. Anpassa träningen och kontakta din fysioterapeut om du är osäker på hur du ska fortsätta.</p>`}
-function complete(){return heading('Ett pass genomfört','Passet är klart.','Hur kändes det?')+dailyCounter()+`<section class="card"><p>Du genomförde alla åtta övningar. Välj ett svar för att spara passet.</p>${choices('feel')}</section>`}
+function complete(){return heading('Ett pass genomfört','Passet är klart.',`Passet ${dateLabel(completed.day)}. Hur kändes det?`)+dailyCounter()+`<section class="card"><p>Du genomförde alla åtta övningar. Välj ett svar för att spara passet.</p>${choices('feel')}</section>`}
 function bind(){bindExerciseChoices();bindTrainingSettings();bindBadgeControls();bindImport();bindImages();bindSoundControls();function on(id,fn){const el=document.getElementById(id);if(el)el.onclick=fn}on('resume-saved',resumeSaved);on('recover-draft',()=>{download(unreadDraft,'rehab-olast-pass.json');unreadDraft=null;try{localStorage.removeItem(DRAFT_KEY);notice('');render('home')}catch{notice('Det gick inte att ta bort den oläsbara passkopian.')}});on('start',()=>{if(dailyProgress().remaining===0||savedDraft||unreadDraft!==null)return;start()});if((dailyProgress().remaining===0||savedDraft||unreadDraft!==null)&&$('#start'))$('#start').disabled=true;on('export',()=>{const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='rehab-historik-'+dayKey()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});on('follow',()=>{location.hash='follow'});on('increase',()=>{if(!eligible(state))return;const p=proposal(state.settings);state.settings[p.key]=p.value;state.progressAfter=new Date().toISOString();save();render('home')});on('stay',()=>{state.progressAfter=new Date().toISOString();save();render('home')});for(const v of ['good','hard','pain']){on('next-'+v,()=>{const x=pending().at(-1);if(x){x.next=v;if(v!=='good')state.progressAfter=new Date().toISOString();save()}render('follow')});on('feel-'+v,()=>{if(!completed)return;const nextState={...state,history:state.history.some(x=>x.id===completed.id)?state.history:[...state.history,{...completed,feel:v}],progressAfter:v!=='good'?new Date().toISOString():state.progressAfter};if(!save(nextState))return;state=nextState;completed=null;persistDraft();location.hash='home';render('home')})}const f=$('#settings-form');if(f)f.onsubmit=e=>{e.preventDefault();const d=new FormData(f),s={...defaults};for(const k of ['stretch','reps','lower','rounds','rest','squatSeconds'])s[k]=Number(d.get(k));if(s.squatSeconds===0)s.squatSeconds=10;s.sound=d.has('sound');s.both=d.has('both');s.order=validExerciseOrder(String(d.get('order')??'').split(',').map(Number));state.settings=validSettings(s);sounds.stop();soundTestMessage='';updateSoundUI();state.progressAfter=new Date().toISOString();if(save())$('#settings-saved').textContent='Ditt upplägg är sparat och gäller nästa pass.'}}
 function soundEnabled(){return session?.settings.sound??state.settings.sound}
 function soundControls(toggle=true){return `<div class="sound-panel" aria-label="Ljudstöd"><div class="sound-actions">${toggle?`<button type="button" id="sound" class="secondary" aria-pressed="${soundEnabled()}">${soundEnabled()?'Ljud på':'Ljud av'}</button>`:''}<button type="button" id="test-sound" class="secondary">Testa ljud</button></div><p id="sound-status" class="note" role="status">${esc(soundStatusText())}</p><p class="note">Sekundljud: upp · sänk · håll · vila har olika toner. Provljudet spelar dem i den ordningen och avslutas med klarsignalen.</p></div>`}
@@ -293,7 +293,7 @@ function persistDraft(){
   try{
     if(completed)localStorage.setItem(DRAFT_KEY,JSON.stringify({version:1,completed}));
     else if(session)localStorage.setItem(DRAFT_KEY,JSON.stringify({version:1,
-      session:{settings:session.settings,...(session.skippedExerciseIds?.length?{skippedExerciseIds:session.skippedExerciseIds}:{}),...(session.exerciseIds?{exerciseIds:session.exerciseIds}:{}),index:session.index,rep:session.rep,phase:session.phase,...(session.phase==='transition'?{nextPhase:session.nextPhase}:{}),started:session.started},
+      session:{settings:session.settings,...(session.finishedAt?{finishedAt:session.finishedAt,finishedDay:session.finishedDay}:{}),...(session.skippedExerciseIds?.length?{skippedExerciseIds:session.skippedExerciseIds}:{}),...(session.exerciseIds?{exerciseIds:session.exerciseIds}:{}),index:session.index,rep:session.rep,phase:session.phase,...(session.phase==='transition'?{nextPhase:session.nextPhase}:{}),started:session.started},
       remaining:running?Math.max(0,deadline-performance.now()):remaining,duration,elapsedMs:passTime()}));
     else return clearDraft();
     return true;
@@ -363,36 +363,47 @@ function bindImportActions(){
   };
 }
 function partLabel(t){const e=exercises[t.ei];return `${e.name}${t.side?' · '+t.side.toLowerCase():''} · ${t.kind==='stretch'?'omgång':'set'} ${t.set} av ${t.sets}`}
+function shortSetRest(){return session.phase==='rest'&&duration<=5}
+function previewPhase(){return session.phase==='transition'?session.nextPhase:step().kind==='heel'?'up':step().kind==='squat'?(session.settings.squatSeconds>0?'squat':'manual'):'hold'}
+function phaseSeconds(phase){return phase==='up'?1:phase==='down'?step().lower:phase==='squat'?session.settings.squatSeconds:phase==='hold'?step().seconds:session.rep}
 function renderSession(){
   const t=step(),e=exercises[t.ei],next=session.steps[session.index+1];
   preloadPoses();
   $('#nav').hidden=true;app.classList.add('session-view');
-  const displayPhase=session.phase==='transition'?session.nextPhase:session.phase;
+  const displayPhase=session.phase==='transition'||shortSetRest()?previewPhase():session.phase;
   const phase=passPaused?'Pausat':{ready:'Gör dig redo',up:'Upp',down:'Sänk långsamt',hold:'Håll kvar',manual:'Ditt eget tempo',squat:'En hel knäböj',rest:'Vila',exerciseEnd:'Övning slut',done:'Övning slut'}[displayPhase];
-  const skipped=session.skippedExerciseIds??[];
-  const finished=session.steps.slice(0,session.index+(['done','exerciseEnd'].includes(session.phase)?1:0)).filter(t=>!skipped.includes(t.ei)).length;
   const exerciseDone=['done','exerciseEnd'].includes(session.phase)&&next?.ei!==t.ei;
-  app.innerHTML=heading(`Övning ${[...new Set(session.steps.map(s=>s.ei))].indexOf(t.ei)+1} av ${new Set(session.steps.map(s=>s.ei)).size}`,e.name)+dailyCounter()+`
-    <div class="row wrap"><span class="pill">${t.side?t.side+' · ':''}${t.kind==='stretch'?`Omgång ${t.set} av ${t.sets}`:`Set ${t.set} av ${t.sets}`}</span><span class="note">Del ${session.index+1} av ${session.steps.length}</span></div>
-    <div class="progressbar" role="progressbar" aria-label="Passets framsteg" aria-valuemin="0" aria-valuemax="${session.steps.length}" aria-valuenow="${finished}"><i style="width:${100*finished/session.steps.length}%"></i></div>
-    <div class="session-workspace">${imageButton(e,true)}<section class="timer"><p class="phase" id="phase" role="status">${phase}</p><div class="ring"><div class="ring-inner" role="timer" aria-live="off"><strong id="digits">${session.phase==='ready'?(t.kind==='stretch'?t.seconds:t.kind==='squat'&&session.settings.squatSeconds>0?session.settings.squatSeconds:t.reps):t.kind==='squat'&&session.phase==='manual'?session.rep:'—'}</strong><span id="pause-indicator" class="pause-indicator" aria-hidden="true" hidden>•••</span><span id="timer-unit">${t.kind==='squat'?(session.settings.squatSeconds>0?'sekunder':'repetitioner'):session.phase==='ready'&&t.kind==='heel'?'repetitioner':'sekunder'}</span></div></div><p class="muted" id="count">${t.kind==='stretch'?'Andas lugnt':`Repetition ${session.rep} av ${t.reps}`}</p></section></div>
+  const exerciseIds=[...new Set(session.steps.map(s=>s.ei))];
+  const moment={up:'Upp',down:'Sänk långsamt',hold:'Håll kvar',squat:'En hel knäböj',manual:'Ditt eget tempo',rest:'Vila',exerciseEnd:'Övning slut',done:'Övning slut'}[displayPhase==='ready'?previewPhase():displayPhase];
+  const ringEnabled=!['ready','done','manual'].includes(session.phase);
+  app.innerHTML=`<h1 tabindex="-1">${esc(e.name)}</h1>`+`
+    <div class="session-workspace">${imageButton(e,true)}<p class="phase" id="phase" role="status">${phase}</p>
+    <section class="session-data" aria-label="Övningens framsteg">
+      <table class="session-table"><tbody>
+      <tr><th scope="row">Övning</th><td>${exerciseIds.indexOf(t.ei)+1} av ${exerciseIds.length}</td></tr>
+      <tr><th scope="row">${t.kind==='stretch'?'Omgång':'Set'}</th><td>${t.set} av ${t.sets}</td></tr>
+      ${t.reps?`<tr><th scope="row">Repetition</th><td id="count"><span class="sr">Repetition </span>${session.rep} av ${t.reps}</td></tr>`:'<tr hidden><th>Repetition</th><td id="count"></td></tr>'}
+      ${t.side?`<tr><th scope="row">Sida</th><td>${t.side}</td></tr>`:''}
+      <tr><th scope="row">Moment</th><td>${moment}</td></tr>
+      </tbody></table>
+      <button type="button" class="ring" id="${ringEnabled?'pause':'timer-preview'}" aria-label="${ringEnabled?(passPaused?'Fortsätt passet':'Pausa passet'):'Momentets tid'}" ${ringEnabled?'':'disabled'}><span class="ring-inner"><strong id="digits">${phaseSeconds(previewPhase())}</strong><span id="pause-indicator" class="pause-indicator" aria-hidden="true" hidden>•••</span><span id="timer-unit">${previewPhase()==='manual'?'repetitioner':'sekunder'}</span><span class="ring-action" aria-hidden="true">${ringEnabled?(passPaused?'▶':'Ⅱ'):''}</span></span></button>
+    </section></div>
     <div class="session-primary" id="session-controls">${controls()}</div>
-    <div class="session-meta"><p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p><p class="note">${next?'Nästa: '+partLabel(next):((session.exerciseIds?.length??8)<8||session.skippedExerciseIds?.length)?'Sista delen av de valda övningarna':'Sista delen · sedan följer du upp passet'}</p></div>
+    <div class="exercise-guide"><details class="session-instructions"><summary>Instruktioner</summary><p>${e.text}</p><p class="note">${e.dose}</p>${e.side?'<p class="note">Bilden visar positionen som exempel. Följ passets sidangivelse för vilket ben du ska träna.</p>':''}${e.video?`<a href="${esc(e.video)}" target="_blank" rel="noopener">Visa originalvideo ↗</a>`:''}</details></div>
     ${exerciseDone?'':`<div class="session-skip">${button('skip-exercise','Hoppa över övningen')}</div>`}
-    <div class="exercise-guide"><details class="session-instructions"><summary>Så gör du</summary><p>${e.text}</p><p class="note">${e.dose}</p>${e.side?'<p class="note">Bilden visar positionen som exempel. Följ passets sidangivelse för vilket ben du ska träna.</p>':''}${e.video?`<a href="${esc(e.video)}" target="_blank" rel="noopener">Visa originalvideo ↗</a>`:''}</details></div>
-    <details class="session-options"><summary>Fler alternativ och ljud</summary>${soundControls()}<div class="actions wrap">${!passPaused&&!running?button('pause-break','Pausa passet'):''}${button('cancel','Avbryt pass','danger')}</div></details>
+    <details class="session-options"><summary>Fler alternativ och ljud</summary>${dailyCounter()}<p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p>${soundControls()}<div class="actions wrap">${!passPaused&&!running?button('pause-break','Pausa passet'):''}${button('cancel','Avbryt pass','danger')}</div></details>
     <div id="cancel-prompt">${cancelPrompt?`<div class="card"><p>Avbryta passet? Det räknas då inte som genomfört.</p><div class="actions">${button('confirm-cancel','Ja, avbryt','danger')}${button('keep','Stanna kvar')}</div></div>`:''}</div>
     ${imageDialog()}`;
   bindSession();paint();iconBadge.sync(dailyProgress().remaining);
 }
-function controls(){if(passPaused)return button('resume-pass','Fortsätt passet','primary');if(session.phase==='ready')return button('go','Starta övningen','primary');if(session.phase==='done')return button('next',session.index===session.steps.length-1?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):'Visa nästa övning','primary');if(session.phase==='manual')return `${button('rep',`Klar med repetition ${session.rep}`,'primary')}<p class="note">Tryck efter varje knäböj. Ingen tid är föreskriven i PDF:en.</p>`;return button('pause',running?'Pausa':'Fortsätt','primary')}
+function controls(){if(passPaused)return button('resume-pass','Fortsätt passet','primary');if(session.phase==='ready')return button('go','Starta övningen','primary');if(session.phase==='done')return button('next',session.index===session.steps.length-1?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):'Visa nästa övning','primary');if(session.phase==='manual')return `${button('rep',`Klar med repetition ${session.rep}`,'primary')}<p class="note">Tryck efter varje knäböj. Ingen tid är föreskriven i PDF:en.</p>`;return ''}
 function bindSession(){
   bindImages();bindSoundControls();const on=(id,f)=>{if($('#'+id))$('#'+id).onclick=f};
   on('pause-break',manualPause);
   on('skip-exercise',skipExercise);
   on('resume-pass',resumePass);
   on('go',()=>runWithSound(()=>{wake();startCurrentPart()}));
-  on('pause',()=>{if(running)manualPause();else return runWithSound(()=>{wake();resume()})});
+  on('pause',()=>{if(passPaused)return resumePass();if(running)manualPause();else return runWithSound(()=>{wake();resume()})});
   on('rep',()=>runWithSound(()=>{if(session.rep<step().reps){session.rep++;begin('manual')}else finishPart()}));
   on('next',()=>runWithSound(()=>{if(session.steps[session.index+1]&&session.steps[session.index+1].ei!==step().ei)finishExerciseEnd();else{wake();nextPart()}}));
   on('cancel',()=>{pause();cancelPrompt=true;renderSession()});
@@ -436,11 +447,26 @@ function finishTransition(){
 }
 function resume(){passPaused=false;startClock();deadline=performance.now()+remaining;running=true;lastSecond=Math.ceil(remaining/1000);clearInterval(timer);timer=setInterval(tick,60);persistDraft();renderSession();if(!['transition','exerciseEnd'].includes(session.phase))beep(['up','down','hold','rest','squat'].includes(session.phase)?session.phase:'start')}
 function pause(){soundAction++;audioPreparing=false;cancelSoundTest();passPaused=true;stopClock();if(running){remaining=Math.max(0,deadline-performance.now());running=false}clearInterval(timer);release();persistDraft();if(session)renderSession()}
-function paint(){if(!session)return;const shortPause=session.phase==='transition'||session.phase==='exerciseEnd'||(session.phase==='rest'&&duration<=5);$('#digits').hidden=shortPause;$('#timer-unit').hidden=shortPause;$('#pause-indicator').hidden=!shortPause;if(shortPause)$('.ring').style.setProperty('--sweep','0%');if(session.phase==='transition'){const target=session.nextPhase;$('#digits').textContent=target==='manual'?session.rep:target==='up'?1:target==='down'?step().lower:target==='squat'?session.settings.squatSeconds:step().seconds;$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}const timed=['up','down','hold','rest','squat','exerciseEnd','transition'].includes(session.phase);if(timed){const secs=Math.ceil(Math.max(0,running?deadline-performance.now():remaining)/1000);$('#digits').textContent=secs;$('#timer-unit').textContent='sekunder';$('.ring').style.setProperty('--sweep',shortPause?'0%':Math.min(100,100*(1-(running?deadline-performance.now():remaining)/(duration*1000)))+'%');}}
+function paint(){
+  if(!session)return;
+  const end=['exerciseEnd','done'].includes(session.phase),preview=session.phase==='transition'||session.phase==='ready'||shortSetRest();
+  $('#digits').hidden=end;$('#timer-unit').hidden=end;$('#pause-indicator').hidden=!end;
+  $('.ring').classList.toggle('is-preparing',preview);
+  if(end){$('.ring').style.setProperty('--sweep','0%');return}
+  if(preview){const target=previewPhase();$('#digits').textContent=phaseSeconds(target);$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}
+  if(['up','down','hold','rest','squat'].includes(session.phase)){
+    const left=Math.max(0,running?deadline-performance.now():remaining);
+    $('#digits').textContent=Math.ceil(left/1000);$('#timer-unit').textContent='sekunder';
+    $('.ring').style.setProperty('--sweep',Math.min(100,100*(1-left/(duration*1000)))+'%');
+  }
+}
+
 function tick(){if(!session||!running)return;if(performance.now()>=deadline){running=false;clearInterval(timer);remaining=0;if(session.phase==='exerciseEnd')finishExerciseEnd();else if(session.phase==='transition')finishTransition();else if(session.phase==='up')begin('down',step().lower);else if(session.phase==='down'&&session.rep<step().reps){session.rep++;begin('up',1)}else if(session.phase==='squat'&&session.rep<step().reps){session.rep++;begin('squat')}else if(session.phase==='rest'){beep('restEnd');startCurrentPart()}else finishPart()}else{const second=Math.ceil(Math.max(0,deadline-performance.now())/1000);if(second!==lastSecond){lastSecond=second;if(['up','down','hold','rest','squat'].includes(session.phase)&&second>0)beep(session.phase+'Tick')}paint()}}
 function finishPart(){
-  running=false;clearInterval(timer);session.phase='done';rememberCompletedExercises();persistDraft();
+  running=false;clearInterval(timer);session.phase='done';
   const next=session.steps[session.index+1],sameExercise=next?.ei===step().ei;
+  if(!next&&!session.finishedAt){session.finishedAt=new Date().toISOString();session.finishedDay=dayKey()}
+  rememberCompletedExercises();persistDraft();
   // The rest tone replaces the finish cue at automatic set boundaries.
   if(!(sameExercise&&next.set!==step().set&&session.settings.rest>0))beep('complete');
   if(sameExercise){nextPart();return}
@@ -458,7 +484,7 @@ function nextPart(){startClock();const old=step();session.index++;session.rep=1;
       if(!save()||!clearDraft()){session.index--;session.phase='done';persistDraft();renderSession();return}
       stopClock();release();session=null;passPaused=false;render('home');window.scrollTo(0,0);return;
     }
-    completed={id:crypto.randomUUID(),at:new Date().toISOString(),day:dayKey(),settings:session.settings,signature:signature(session.settings),next:null,durationMs:passTime()};stopClock();session=null;persistDraft();release();location.hash='complete';render('complete');return}if(step().ei===old.ei&&step().set!==old.set&&session.settings.rest>0)begin('rest',session.settings.rest);else{startCurrentPart();window.scrollTo(0,0)}}
+    completed={id:crypto.randomUUID(),...sessionCompletionDate(session),settings:session.settings,signature:signature(session.settings),next:null,durationMs:passTime()};stopClock();session=null;persistDraft();release();location.hash='complete';render('complete');return}if(step().ei===old.ei&&step().set!==old.set&&session.settings.rest>0)begin('rest',session.settings.rest);else{startCurrentPart();window.scrollTo(0,0)}}
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){cancelSoundTest();pauseForBackground()}
   else{refreshDailyCounter();showPauseDialog()}

@@ -2,8 +2,10 @@
 const {JSDOM}=require(process.env.REHAB_JSDOM_PATH||'jsdom');
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const root=__dirname+'/../dist/';
-function boot({history,draft,failWrites=false,AudioContext,badge}={}){
+function boot({history,draft,failWrites=false,AudioContext,badge,now}={}){
   const dom=new JSDOM(fs.readFileSync(root+'index.html','utf8'),{url:'https://example.com/',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
+  let wallTime=now;
+  if(now){const RealDate=w.Date;w.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[wallTime]))}static now(){return RealDate.parse(wallTime)}}}
   let clock=0,intervals=new Map(),id=0,hidden=false;
   w.scrollTo=()=>{};w.setInterval=fn=>{intervals.set(++id,fn);return id};w.clearInterval=id=>intervals.delete(id);
   Object.defineProperty(w.performance,'now',{value:()=>clock});
@@ -24,7 +26,7 @@ function boot({history,draft,failWrites=false,AudioContext,badge}={}){
   w.Storage.prototype.setItem=function(...args){if(failWrites)throw Error('Storage full');return originalSet.apply(this,args)};
   const source=['model.js','storage.js','sound.js','badge.js','poses.js','app.js'].map(name=>fs.readFileSync(root+name,'utf8').replace(/^import .*\n/gm,'').replaceAll('export ', '')).join('\n');
   w.eval(source+'\nglobalThis.hooks={get state(){return state},get session(){return session},get completed(){return completed},get running(){return running},get remaining(){return remaining},render,passTime,eligible};');
-  return {w,d:w.document,h:w.hooks,click(id){const el=w.document.getElementById(id);assert.ok(el,'missing control '+id);el.click()},
+  return {w,d:w.document,h:w.hooks,setDate(value){wallTime=value},click(id){const el=w.document.getElementById(id);assert.ok(el,'missing control '+id);el.click()},
     advance(ms){clock+=ms;[...intervals.values()].forEach(fn=>fn())},
     hidden(value){hidden=value;w.document.dispatchEvent(new w.Event('visibilitychange'))},
     fail(value){failWrites=value},draft(){return w.localStorage.getItem('rehab-johan-v1-pass')},close(){dom.window.close()}};
@@ -44,6 +46,58 @@ function soundFixture(deferred=false){
 }
 async function main(){
   const {fresh}=await import('../dist/model.js');
+  {
+    const b=boot({now:'2026-12-11T10:00:00'});b.click('start');let guard=0;
+    while(!(b.h.session.index===b.h.session.steps.length-1&&b.h.session.phase==='exerciseEnd')){
+      assert.ok(++guard<1000);if(b.h.session.phase==='ready')b.click('go');else b.advance(61000);
+    }
+    assert.equal(b.h.session.finishedDay,'2026-12-11');const at=b.h.session.finishedAt;b.hidden(true);
+    const raw=b.draft();assert.equal(JSON.parse(raw).session.finishedAt,at);assert.equal(JSON.parse(raw).session.finishedDay,'2026-12-11');
+    const restored=boot({now:'2026-12-13T10:00:00',history:b.w.localStorage.getItem('rehab-johan-v1'),draft:raw});
+    restored.click('resume-saved');restored.click('resume-pass');restored.advance(3000);restored.click('next');
+    assert.equal(restored.h.completed.day,'2026-12-11');assert.equal(restored.h.completed.at,at);assert.ok(restored.d.querySelector('.lead').textContent.includes('11'));
+    restored.setDate('2026-12-14T10:00:00');restored.click('feel-good');assert.equal(restored.h.state.history[0].day,'2026-12-11');
+    assert.ok(restored.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));assert.equal(restored.d.querySelector('#start').disabled,false);
+    assert.equal(restored.d.querySelector('[data-day="2026-12-14"]').classList.contains('done'),false);restored.close();b.close();
+    console.log('PASS: actual completion stamps survive end pause, reload and answers days later without checking off the response day');
+  }
+  {
+    const setup=fresh(),raw={version:1,session:{settings:setup.settings,index:15,rep:10,phase:'squat',started:'2026-12-11T23:55:00'},remaining:1000,duration:10,elapsedMs:100000};
+    const b=boot({now:'2026-12-12T00:05:00',draft:JSON.stringify(raw)});b.click('resume-saved');b.click('resume-pass');b.advance(1000);
+    assert.equal(b.h.session.finishedDay,'2026-12-12');const at=b.h.session.finishedAt;b.advance(3000);
+    b.setDate('2026-12-13T10:00:00');b.click('next');assert.equal(b.h.completed.day,'2026-12-12');assert.equal(b.h.completed.at,at);b.click('feel-good');
+    assert.equal(b.h.state.history[0].day,'2026-12-12');assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));b.close();
+    console.log('PASS: training crossing midnight uses its actual completion day, never its start or later response day');
+  }
+  {
+    const setup=fresh();setup.exerciseHistory=[{day:'2026-12-11',done:[0,1,2,3,4,5,6,7]},{day:'2026-12-13',done:[2,6]}];
+    const raw={version:1,session:{settings:setup.settings,index:15,rep:10,phase:'done',started:'2026-12-11T10:00:00'},remaining:0,duration:0,elapsedMs:1200000};
+    const badge={enabled:true,calls:[],notification:{permission:'granted',async requestPermission(){throw Error('Must not prompt')}}};
+    const b=boot({now:'2026-12-13T10:00:00',history:JSON.stringify(setup),draft:JSON.stringify(raw),badge});b.click('resume-saved');b.click('resume-pass');b.click('feel-good');
+    await new Promise(resolve=>setImmediate(resolve));assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('6 av 8'));assert.equal(badge.calls.at(-1),6);
+    assert.equal(b.d.querySelector('[data-day="2026-12-13"] b').textContent,'2');assert.equal(b.h.state.exerciseHistory.find(row=>row.day==='2026-12-13').done.length,2);b.close();
+    console.log('PASS: delayed follow-up preserves today’s real partial progress, yellow ring and icon badge');
+  }
+  {
+    for(const answer of ['good','hard','pain']){
+      const setup=fresh(),record={id:'old-pass',at:'2026-12-11T10:20:00Z',day:'2026-12-11',settings:setup.settings,next:null,durationMs:1200000};
+      const b=boot({now:'2026-12-13T10:00:00',draft:JSON.stringify({version:1,completed:record})});b.click('feel-'+answer);
+      assert.equal(b.h.state.history[0].day,'2026-12-11');assert.equal(b.h.state.history[0].at,record.at);assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));b.close();
+      setup.history=[{...record,feel:'good'}];const c=boot({now:'2026-12-13T10:00:00',history:JSON.stringify(setup)});c.h.render('follow');c.click('next-'+answer);
+      assert.equal(c.h.state.history[0].day,'2026-12-11');assert.equal(c.h.state.history[0].at,record.at);assert.equal(c.h.state.history[0].next,answer);
+      c.h.render('home');assert.ok(c.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));assert.equal(c.d.querySelector('#start').disabled,false);c.close();
+    }
+    console.log('PASS: both delayed post-pass answers and day-after follow-ups retain the training date for every response');
+  }
+  {
+    const setup=fresh(),oldDay='2026-12-11';setup.exerciseHistory=[{day:oldDay,done:[0,1,2,3,4,5,6,7]}];
+    const draft={version:1,session:{settings:setup.settings,index:15,rep:10,phase:'done',started:oldDay+'T10:00:00'},remaining:0,duration:0,elapsedMs:1200000};
+    const b=boot({history:JSON.stringify(setup),draft:JSON.stringify(draft),now:'2026-12-13T10:00:00'});
+    b.click('resume-saved');b.click('resume-pass');assert.equal(b.h.completed.day,oldDay);
+    b.click('feel-good');assert.equal(b.h.state.history[0].day,oldDay);assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('8 av 8'));
+    assert.equal(b.d.querySelector('#start').disabled,false);assert.equal(b.d.querySelector('[data-day="2026-12-13"]').classList.contains('done'),false);b.close();
+    console.log('PASS: completing an old terminal draft and answering today never records a pass for today');
+  }
   {
     const b=boot();b.d.querySelector('[data-start-exercise="2"]').click();finish(b);
     const today=b.h.state.dailyExercises.day,day=b.d.querySelector(`[data-day="${today}"]`);
@@ -92,16 +146,23 @@ async function main(){
     console.log('PASS: leaving during audio activation cannot restart the timer in the background, and the pause dialog closes on successful continuation');
   }
   {
-    const b=boot();b.click('start');b.click('go');assert.equal(b.d.querySelector('#digits').hidden,true);assert.equal(b.d.querySelector('#timer-unit').hidden,true);assert.equal(b.d.querySelector('#pause-indicator').hidden,false);
-    b.advance(1000);assert.equal(b.d.querySelector('#digits').hidden,false);assert.equal(b.d.querySelector('#timer-unit').hidden,false);assert.equal(b.d.querySelector('#pause-indicator').hidden,true);
-    b.advance(1000);assert.equal(b.d.querySelector('#digits').hidden,true);b.advance(1000);assert.equal(b.d.querySelector('#digits').hidden,false);b.close();
+    const b=boot();b.click('start');
+    assert.ok(b.d.querySelector('.session-table'));assert.ok(b.d.querySelector('.daily-counter').closest('details.session-options'));
+    b.click('go');assert.equal(b.d.querySelector('#digits').hidden,false);assert.equal(b.d.querySelector('#digits').textContent,'1');assert.ok(b.d.querySelector('.ring').classList.contains('is-preparing'));
+    assert.equal(b.d.querySelector('#pause').tagName,'BUTTON');assert.equal(b.d.querySelector('#session-controls').textContent,'');
+    b.advance(1000);assert.equal(b.d.querySelector('.ring').classList.contains('is-preparing'),false);
+    b.advance(1000);assert.equal(b.d.querySelector('#digits').textContent,'3');assert.equal(b.d.querySelector('#digits').hidden,false);
+    b.advance(999);assert.equal(b.d.querySelector('#digits').textContent,'3');b.advance(1);assert.equal(b.d.querySelector('#digits').textContent,'3');b.close();
     const state=fresh();for(const seconds of [3,30]){
       state.settings.rest=seconds;const raw={version:1,session:{settings:state.settings,index:1,rep:1,phase:'rest',started:new Date().toISOString()},duration:seconds,remaining:seconds*1000,elapsedMs:0};
-      const c=boot({draft:JSON.stringify(raw)});c.click('resume-saved');assert.equal(c.d.querySelector('#digits').hidden,seconds<=5);c.close();
+      const c=boot({draft:JSON.stringify(raw)});c.click('resume-saved');assert.equal(c.d.querySelector('#digits').hidden,false);
+      assert.equal(c.d.querySelector('#digits').textContent,seconds<=5?'1':'30');
+      assert.equal(c.d.querySelector('#enlarge-image').dataset.pose,seconds<=5?'1':'0');
+      c.click('resume-pass');c.advance(1000);assert.equal(c.d.querySelector('#digits').textContent,seconds<=5?'1':'29');c.close();
     }
     const raw={version:1,session:{settings:state.settings,index:2,rep:10,phase:'exerciseEnd',started:new Date().toISOString()},duration:3,remaining:3000,elapsedMs:0};
     const c=boot({draft:JSON.stringify(raw)});c.click('resume-saved');assert.equal(c.d.querySelector('#digits').hidden,true);assert.equal(c.d.querySelector('#timer-unit').hidden,true);c.close();
-    console.log('PASS: short preparation, end and set pauses hide countdowns while active exercise and long rest timers remain visible');
+    console.log('PASS: one data table and pause circle; short pauses preview fixed upcoming time and pose, long rests count down, exercise end hides time');
   }
   {
     const b=boot();b.click('start');b.click('go');b.advance(1000);b.advance(400);b.click('pause');
@@ -218,7 +279,7 @@ async function main(){
   {
     const b=boot();b.d.querySelector('[data-start-exercise="0"]').click();
     assert.equal(b.h.session.steps.length,3);assert.ok(b.h.session.steps.every(s=>s.ei===0));
-    assert.ok(b.d.querySelector('.eyebrow').textContent.includes('Övning 1 av 1'));finish(b);
+    assert.equal(b.d.querySelector('.session-table tr:first-child td').textContent,'1 av 1');finish(b);
     assert.equal(b.h.completed,null);assert.equal(b.h.state.history.length,0);assert.equal(b.draft(),null);
     assert.equal(b.d.querySelector('[data-start-exercise="0"]'),null);assert.ok(b.d.querySelector('[data-reopen-exercise="0"]'));
     assert.ok(b.d.querySelector('[data-daily-count]').textContent.startsWith('7 av 8'));
@@ -287,7 +348,7 @@ async function main(){
     b.d.querySelector('[data-rest="60"]').click();assert.equal(b.d.querySelector('[name=rest]').value,'60');
     b.d.querySelector('#settings-form').dispatchEvent(new b.w.Event('submit',{cancelable:true}));
     assert.deepEqual(Array.from(b.h.state.settings.order),[1,0,2,3,4,5,6,7]);assert.equal(b.h.state.settings.rest,60);
-    b.h.render('home');b.click('start');assert.equal(b.h.session.steps[0].ei,1);assert.ok(b.d.querySelector('.eyebrow').textContent.includes('Övning 1 av 8'));
+    b.h.render('home');b.click('start');assert.equal(b.h.session.steps[0].ei,1);assert.equal(b.d.querySelector('.session-table tr:first-child td').textContent,'1 av 8');
     const raw=b.draft(),stored=b.w.localStorage.getItem('rehab-johan-v1');
     const updated=JSON.parse(stored);updated.settings.order=[7,6,5,4,3,2,1,0];updated.settings.rest=15;
     const restored=boot({history:JSON.stringify(updated),draft:raw});restored.click('resume-saved');assert.equal(restored.h.session.steps[0].ei,1);assert.equal(restored.h.session.settings.rest,60);
@@ -368,7 +429,7 @@ async function main(){
     console.log('PASS: upcoming instruction, image and duration stay unchanged throughout preparation and movement start');
   }
   {
-    const b=boot();b.click('start');assert.equal(b.d.querySelector('#enlarge-image').dataset.pose,'0');
+    const b=boot();b.click('start');assert.equal(b.d.querySelector('#enlarge-image').dataset.pose,'1');
     b.click('go');assert.equal(b.d.querySelector('#enlarge-image').dataset.pose,'1');
     b.advance(1000);assert.equal(b.d.querySelector('#enlarge-image').dataset.pose,'1');
     b.advance(1000);assert.equal(b.d.querySelector('#enlarge-image').dataset.pose,'2');

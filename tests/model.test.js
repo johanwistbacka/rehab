@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {defaults,plan,proposal,eligible,signature,fresh,validSettings,dayKey,preparationSeconds} from '../dist/model.js';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {defaults,plan,proposal,eligible,signature,fresh,validSettings,dayKey,preparationSeconds,sessionCompletionDate} from '../dist/model.js';
 test('default plan contains all prescribed exercises, three strength sets and both calf sides',()=>{const p=plan(defaults);assert.equal(new Set(p.map(x=>x.ei)).size,8);assert.equal(p.filter(x=>x.kind==='heel').length,3);assert.equal(p.filter(x=>x.kind==='squat').length,3);assert.deepEqual(p.filter(x=>x.ei===1).map(x=>x.side),['Vänster','Höger']);assert.equal(p.filter(x=>x.kind==='stretch').length,10);assert.ok(p.filter(x=>x.kind==='stretch').every(x=>x.seconds===45))});
 test('second rounds apply only where prescribed',()=>{const p=plan({...defaults,rounds:2,both:false});assert.equal(p.filter(x=>x.ei===1).length,4);assert.equal(p.filter(x=>x.ei===3).length,1);assert.equal(p.filter(x=>x.ei===6).length,1)});
 test('progression changes one dimension and never exceeds prescribed ranges',()=>{let s={...defaults};let count=0;while(proposal(s)){const p=proposal(s);s[p.key]=p.value;count++;assert.ok(s.stretch<=60&&s.reps<=15&&s.lower<=5);assert.ok(count<20)}assert.equal(count,10);assert.equal(s.rounds,1)});
@@ -32,4 +32,10 @@ test('preparation changes from one to five seconds only above thirty active seco
   assert.equal(preparationSeconds('hold',{...defaults,stretch:30}),1);
   assert.equal(preparationSeconds('hold',{...defaults,stretch:31}),5);
   assert.equal(preparationSeconds('up',defaults),1);assert.equal(preparationSeconds('down',defaults),1);
+});
+
+test('follow-up uses the captured training date, including its original local calendar day',()=>{
+  const session={started:'2026-12-11T20:00:00Z',finishedAt:'2026-12-11T23:30:00Z',finishedDay:'2026-12-12'};
+  assert.deepEqual(sessionCompletionDate(session),{at:session.finishedAt,day:'2026-12-12'});
+  assert.deepEqual(sessionCompletionDate({started:'2026-12-11T10:00:00Z'}),{at:'2026-12-11T10:00:00Z',day:'2026-12-11'});
 });

@@ -112,3 +112,11 @@ test('exercise-end drafts and five-second preparations restore exact remaining t
   raw.remaining=5001;assert.throws(()=>restoreDraft(JSON.stringify(raw)));
   raw.duration=1;raw.remaining=700;assert.equal(restoreDraft(JSON.stringify(raw)).remaining,700);
 });
+
+test('terminal drafts keep immutable completion timestamps and reject incomplete or premature metadata',()=>{
+  const raw={version:1,session:{settings:{...defaults},index:plan(defaults).length-1,rep:10,phase:'exerciseEnd',started:'2026-12-11T10:00:00Z',finishedAt:'2026-12-11T10:20:00Z',finishedDay:'2026-12-11'},remaining:2000,duration:3,elapsedMs:1200000};
+  const restored=restoreDraft(JSON.stringify(raw));assert.equal(restored.session.finishedAt,raw.session.finishedAt);assert.equal(restored.session.finishedDay,'2026-12-11');
+  for(const overrides of [{finishedAt:undefined},{finishedDay:undefined},{finishedDay:'2026-02-30'},{finishedAt:'invalid'},{index:0},{phase:'squat'}]){
+    assert.throws(()=>restoreDraft(JSON.stringify({...raw,session:{...raw.session,...overrides}})));
+  }
+});
