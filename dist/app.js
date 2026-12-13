@@ -6,7 +6,7 @@ import {poseAssets,exercisePose,poseOptions,allPoses} from './poses.js';
 const $=s=>document.querySelector(s), app=$('#app'),KEY='rehab-johan-v1';let state=fresh(),session=null,timer=null,deadline=0,remaining=0,running=false,lock=null,current='home',cancelPrompt=false,unreadStorage=null;
 const DRAFT_KEY=KEY+'-pass';
 let completed=null,savedDraft=null,unreadDraft=null,elapsedMs=0,activeSince=null,passPaused=false,importPreview=null,importRead=0;
-let duration=0,lastSecond=-1,pausePromptPending=false,pausePromptText='';
+let duration=0,lastSecond=-1;
 let soundState='idle',soundTestMessage='',soundTesting=false,audioPreparing=false,soundAction=0,soundTestAction=0,soundPreferenceAction=0;
 const sounds=new SoundPlayer({onState:status=>{soundState=status;if(['blocked','unsupported'].includes(status))soundTestMessage='';updateSoundUI()}});
 const BADGE_KEY=KEY+'-icon-badge';
@@ -38,17 +38,7 @@ function bindBadgeControls(){
   if($('#disable-badge'))$('#disable-badge').onclick=()=>iconBadge.disable();
   updateBadgeUI();iconBadge.sync(dailyProgress().remaining);
 }
-function closePauseDialog(){
-  pausePromptPending=false;const dialog=$('#pause-dialog');if(dialog?.open)dialog.close();
-}
-function showPauseDialog(message){
-  if(message){pausePromptText=message;pausePromptPending=true}
-  if(!pausePromptPending||!session||!passPaused||document.hidden)return;
-  $('#pause-message').textContent=pausePromptText;
-  const dialog=$('#pause-dialog');if(!dialog.open)dialog.showModal();
-}
 function resumePass(){
-  closePauseDialog();
   if(!session||!passPaused)return;
   return runWithSound(()=>{
     passPaused=false;wake();startClock();
@@ -58,18 +48,8 @@ function resumePass(){
     else if(session.phase==='done')nextPart();else{persistDraft();renderSession()}
   });
 }
-function manualPause(){pause();showPauseDialog('Timern står still. Fortsätt när du är redo.')}
-function pauseForBackground(){
-  if(!session)return;
-  const prompt=!passPaused||audioPreparing||$('#pause-dialog').open||pausePromptPending;
-  closePauseDialog();pause();
-  if(prompt){pausePromptPending=true;pausePromptText='Passet pausades när du lämnade appen. Fortsätt när du är redo.'}
-}
-function bindPauseDialog(){
-  $('#pause-dialog-continue').onclick=resumePass;
-  $('#pause-dialog-wait').onclick=()=>{closePauseDialog();$('#resume-pass')?.focus({preventScroll:true})};
-  $('#pause-dialog').oncancel=()=>{pausePromptPending=false};
-}
+function manualPause(){pause()}
+function pauseForBackground(){if(session)pause()}
 function notice(t){$('#notice').hidden=!t;$('#notice').textContent=t}
 try{const raw=localStorage.getItem(KEY);unreadStorage=raw;if(raw){const v=JSON.parse(raw);if(v.version!==1||!Array.isArray(v.history)||v.history.some(x=>!x||typeof x.at!=='string'||typeof x.day!=='string'))throw Error();state={...fresh(),...v,settings:validSettings(v.settings)}}unreadStorage=null;}catch{notice('Tidigare uppgifter kunde inte läsas. Ingenting skrivs över automatiskt. Exportera det som går att återställa eller ladda om sidan innan du sparar nya uppgifter.');}
 if(unreadStorage===null)state.exerciseHistory=exerciseLog(state);
@@ -218,7 +198,7 @@ function bindTrainingSettings(){
   });
 }
 function settings(){const s=state.settings;return heading('Ditt upplägg','Gör det till ditt.','Justera inom intervallen från ditt program.')+`<form id="settings-form" class="card">${[['stretch','Stretchtid (sekunder)',45,60],['reps','Repetitioner per set · 3 set',10,15],['lower','Sänkning i tåhävning (sekunder)',3,5],['rounds','Omgångar där PDF:en anger 1–2',1,2],['rest','Vila mellan set (sekunder)',0,120],['squatSeconds','Tid per knäböj (sekunder)',1,60]].map(([k,l,min,max])=>`<label><span>${l}</span><input name="${k}" type="number" min="${min}" max="${max}" step="1" value="${s[k]}" required></label>${k==='rest'?restPresets(s.rest)+'<p class="note">Vilan gäller mellan set och omgångar i samma övning. Nästa set och sidbyten går automatiskt. Du kan välja 0–120 sekunder.</p>':''}`).join('')}<p class="note">Knäböj: 10 sekunder per repetition som standard. Välj 1–60 sekunder. Förberedelsepausen är 5 sekunder inför moment längre än 30 sekunder, annars 1 sekund. Tiden är ett appval och gäller nästa pass.</p><label class="check"><span>Ljud som stöd</span><input name="sound" type="checkbox" ${s.sound?'checked':''}></label>${soundControls(false)}<label class="check"><span>Båda sidor för ensidiga övningar</span><input name="both" type="checkbox" ${s.both?'checked':''}></label><p class="note">Vadstretch med rakt ben görs alltid på båda sidor enligt PDF:en. Sidval för övriga övningar och 30 sekunders standardvila är appval; anpassa efter fysioterapeutens råd.</p>${orderControls(s.order)}${button('save-settings','Spara mitt upplägg','primary')}<p id="settings-saved" role="status" class="note"></p></form>${badgePanel()}<section class="card"><h2>På mobilen</h2><p>Lägg sidan på hemskärmen via webbläsarens meny. Håll appen synlig under passet. Om du lämnar den pausas passet och du fortsätter själv när du kommer tillbaka. Påbörjade pass sparas automatiskt på den här enheten, även om du laddar om sidan.</p><p class="note">Använd Testa ljud före passet. Om provet är tyst, kontrollera telefonens medievolym och vald ljudutgång, till exempel hörlurar. Ljud hörs varje sekund under rörelse, hålläge och vila. Upp har ett ljust pip, sänkning ett lägre, hålläge ett mjukt mellanläge och vila ett mörkt pip. Två toner markerar att en del eller vilan är klar.</p></section>`}
-function render(view=location.hash.slice(1)||'home',focus=false){if(completed&&!session)view='complete';if(view==='complete'&&!completed)view='home';if(session){renderSession();return}closePauseDialog();app.classList.remove('session-view');current=['home','program','progress','settings','follow','complete'].includes(view)?view:'home';$('#nav').hidden=false;app.innerHTML=current==='program'?program():current==='progress'?progress():current==='settings'?settings():current==='follow'?follow():current==='complete'?complete():home();$('#nav').querySelectorAll('a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});bind();if(focus)app.querySelector('h1')?.focus()}
+function render(view=location.hash.slice(1)||'home',focus=false){if(completed&&!session)view='complete';if(view==='complete'&&!completed)view='home';if(session){renderSession();return}app.classList.remove('session-view');current=['home','program','progress','settings','follow','complete'].includes(view)?view:'home';$('#nav').hidden=false;app.innerHTML=current==='program'?program():current==='progress'?progress():current==='settings'?settings():current==='follow'?follow():current==='complete'?complete():home();$('#nav').querySelectorAll('a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});bind();if(focus)app.querySelector('h1')?.focus()}
 function follow(){const x=pending().at(-1);return heading('Uppföljning',x?'Hur kändes dagen efter?':'Alla pass är uppföljda.',x?`Passet ${dateLabel(x.day)}. Ditt svar hjälper dig att bedöma nästa steg.`:'')+(x?choices('next'):'<a href="#home" class="button">Till hem</a>')}
 function choices(prefix){return `<div class="choices">${button(prefix+'-good','Kändes bra')}${button(prefix+'-hard','Trött eller ansträngd')}${button(prefix+'-pain','Besvär eller mer ont')}</div><p class="note divider">Vid besvär föreslår appen ingen ökning. Anpassa träningen och kontakta din fysioterapeut om du är osäker på hur du ska fortsätta.</p>`}
 function complete(){return heading('Ett pass genomfört','Passet är klart.',`Passet ${dateLabel(completed.day)}. Hur kändes det?`)+dailyCounter()+`<section class="card"><p>Du genomförde alla åtta övningar. Välj ett svar för att spara passet.</p>${choices('feel')}</section>`}
@@ -229,7 +209,7 @@ function updateSoundUI(){
   const enabled=soundEnabled(),toggle=$('#sound'),test=$('#test-sound'),status=$('#sound-status');
   if(toggle){toggle.textContent=enabled?'Ljud på':'Ljud av';toggle.setAttribute('aria-pressed',String(enabled))}
   if(test){test.disabled=soundTesting||audioPreparing;test.textContent=soundTesting?'Testar ljud…':'Testa ljud'}
-  for(const id of ['go','resume-pass','pause-dialog-continue'])if($('#'+id))$('#'+id).disabled=audioPreparing;
+  for(const id of ['go','resume-pass','pause'])if($('#'+id))$('#'+id).disabled=audioPreparing;
   const message=soundStatusText();if(status&&status.textContent!==message)status.textContent=message;
 }
 function soundStatusText(){const enabled=soundEnabled();return soundTesting?'Startar provljudet…':soundTestMessage||
@@ -375,7 +355,9 @@ function renderSession(){
   const exerciseDone=['done','exerciseEnd'].includes(session.phase)&&next?.ei!==t.ei;
   const exerciseIds=[...new Set(session.steps.map(s=>s.ei))];
   const moment={up:'Upp',down:'Sänk långsamt',hold:'Håll kvar',squat:'En hel knäböj',manual:'Ditt eget tempo',rest:'Vila',exerciseEnd:'Övning slut',done:'Övning slut'}[displayPhase==='ready'?previewPhase():displayPhase];
-  const ringEnabled=!['ready','done','manual'].includes(session.phase);
+  const ringId=passPaused?'resume-pass':session.phase==='ready'?'go':session.phase==='done'?'next':session.phase==='manual'?'rep':'pause';
+  const ringLabel=passPaused?'Fortsätt passet':session.phase==='ready'?'Starta övningen':session.phase==='done'?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):session.phase==='manual'?'Klar med repetitionen':'Pausa passet';
+  const ringAction=passPaused||session.phase==='ready'?'▶':session.phase==='done'?'✓':session.phase==='manual'?'✓':'Ⅱ';
   app.innerHTML=`<h1 tabindex="-1">${esc(e.name)}</h1>`+`
     <div class="session-workspace">${imageButton(e,true)}<p class="phase" id="phase" role="status">${phase}</p>
     <section class="session-data" aria-label="Övningens framsteg">
@@ -386,20 +368,18 @@ function renderSession(){
       ${t.side?`<tr><th scope="row">Sida</th><td>${t.side}</td></tr>`:''}
       <tr><th scope="row">Moment</th><td>${moment}</td></tr>
       </tbody></table>
-      <button type="button" class="ring" id="${ringEnabled?'pause':'timer-preview'}" aria-label="${ringEnabled?(passPaused?'Fortsätt passet':'Pausa passet'):'Momentets tid'}" ${ringEnabled?'':'disabled'}><span class="ring-inner"><strong id="digits">${phaseSeconds(previewPhase())}</strong><span id="pause-indicator" class="pause-indicator" aria-hidden="true" hidden>•••</span><span id="timer-unit">${previewPhase()==='manual'?'repetitioner':'sekunder'}</span><span class="ring-action" aria-hidden="true">${ringEnabled?(passPaused?'▶':'Ⅱ'):''}</span></span></button>
+      <button type="button" class="ring" id="${ringId}" aria-label="${ringLabel}"><span class="ring-inner"><strong id="digits">${phaseSeconds(previewPhase())}</strong><span id="pause-indicator" class="pause-indicator" aria-hidden="true" hidden>•••</span><span id="timer-unit">${previewPhase()==='manual'?'repetitioner':'sekunder'}</span><span class="ring-action" aria-hidden="true">${ringAction}</span></span></button>
     </section></div>
-    <div class="session-primary" id="session-controls">${controls()}</div>
+    <div class="session-primary" id="session-controls"></div>
     <div class="exercise-guide"><details class="session-instructions"><summary>Instruktioner</summary><p>${e.text}</p><p class="note">${e.dose}</p>${e.side?'<p class="note">Bilden visar positionen som exempel. Följ passets sidangivelse för vilket ben du ska träna.</p>':''}${e.video?`<a href="${esc(e.video)}" target="_blank" rel="noopener">Visa originalvideo ↗</a>`:''}</details></div>
     ${exerciseDone?'':`<div class="session-skip">${button('skip-exercise','Hoppa över övningen')}</div>`}
-    <details class="session-options"><summary>Fler alternativ och ljud</summary>${dailyCounter()}<p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p>${soundControls()}<div class="actions wrap">${!passPaused&&!running?button('pause-break','Pausa passet'):''}${button('cancel','Avbryt pass','danger')}</div></details>
+    <details class="session-options"><summary>Fler alternativ och ljud</summary>${dailyCounter()}<p class="note">Passtid <strong id="elapsed">${formatDuration(passTime())}</strong></p>${soundControls()}<div class="actions wrap">${button('cancel','Avbryt pass','danger')}</div></details>
     <div id="cancel-prompt">${cancelPrompt?`<div class="card"><p>Avbryta passet? Det räknas då inte som genomfört.</p><div class="actions">${button('confirm-cancel','Ja, avbryt','danger')}${button('keep','Stanna kvar')}</div></div>`:''}</div>
     ${imageDialog()}`;
   bindSession();paint();iconBadge.sync(dailyProgress().remaining);
 }
-function controls(){if(passPaused)return button('resume-pass','Fortsätt passet','primary');if(session.phase==='ready')return button('go','Starta övningen','primary');if(session.phase==='done')return button('next',session.index===session.steps.length-1?((session.exerciseIds?.length??8)===8&&!session.skippedExerciseIds?.length?'Avsluta och följ upp':'Till dagens övningar'):'Visa nästa övning','primary');if(session.phase==='manual')return `${button('rep',`Klar med repetition ${session.rep}`,'primary')}<p class="note">Tryck efter varje knäböj. Ingen tid är föreskriven i PDF:en.</p>`;return ''}
 function bindSession(){
   bindImages();bindSoundControls();const on=(id,f)=>{if($('#'+id))$('#'+id).onclick=f};
-  on('pause-break',manualPause);
   on('skip-exercise',skipExercise);
   on('resume-pass',resumePass);
   on('go',()=>runWithSound(()=>{wake();startCurrentPart()}));
@@ -451,7 +431,9 @@ function paint(){
   if(!session)return;
   const end=['exerciseEnd','done'].includes(session.phase),preview=session.phase==='transition'||session.phase==='ready'||shortSetRest();
   $('#digits').hidden=end;$('#timer-unit').hidden=end;$('#pause-indicator').hidden=!end;
-  $('.ring').classList.toggle('is-preparing',preview);
+  $('.ring').classList.toggle('is-preparing',!passPaused&&['transition','rest','exerciseEnd'].includes(session.phase));
+  $('.ring').classList.toggle('is-paused',passPaused);
+  $('.ring').setAttribute('data-state',passPaused?'paused':['transition','rest','exerciseEnd'].includes(session.phase)?'automatic-pause':'active');
   if(end){$('.ring').style.setProperty('--sweep','0%');return}
   if(preview){const target=previewPhase();$('#digits').textContent=phaseSeconds(target);$('#timer-unit').textContent=target==='manual'?'repetitioner':'sekunder';$('.ring').style.setProperty('--sweep','0%');return}
   if(['up','down','hold','rest','squat'].includes(session.phase)){
@@ -487,15 +469,14 @@ function nextPart(){startClock();const old=step();session.index++;session.rep=1;
     completed={id:crypto.randomUUID(),...sessionCompletionDate(session),settings:session.settings,signature:signature(session.settings),next:null,durationMs:passTime()};stopClock();session=null;persistDraft();release();location.hash='complete';render('complete');return}if(step().ei===old.ei&&step().set!==old.set&&session.settings.rest>0)begin('rest',session.settings.rest);else{startCurrentPart();window.scrollTo(0,0)}}
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){cancelSoundTest();pauseForBackground()}
-  else{refreshDailyCounter();showPauseDialog()}
+  else{refreshDailyCounter();}
 });
 window.addEventListener('pagehide',()=>{cancelSoundTest();pauseForBackground()});
-window.addEventListener('pageshow',()=>showPauseDialog());
 window.addEventListener('beforeunload',e=>{if((session||completed)&&!persistDraft()){e.preventDefault();e.returnValue=''}});
 window.addEventListener('hashchange',()=>{if(!session)render(undefined,true)});
 // Keep the completion questionnaire until it is answered, even if navigation changes.
 window.addEventListener('hashchange',()=>{if(completed&&!session)render('complete')});
-bindPauseDialog();
+
 loadDraft();
 setInterval(()=>{refreshDailyCounter();if(session&&activeSince!==null){persistDraft();if($('#elapsed'))$('#elapsed').textContent=formatDuration(passTime())}},1000);
 render();if(unreadStorage!==null)showRecovery();

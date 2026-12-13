@@ -138,19 +138,19 @@ async function main(){
   }
   {
     const setup=fresh();setup.settings.sound=true;const fixture=soundFixture(true),b=boot({history:JSON.stringify(setup),AudioContext:fixture.AudioContext});
-    b.click('start');const starting=b.d.querySelector('#go').onclick();b.hidden(true);b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,true);
-    const continuing=b.d.querySelector('#pause-dialog-continue').onclick();assert.equal(b.d.querySelector('#pause-dialog').open,false);
+    b.click('start');const starting=b.d.querySelector('#go').onclick();b.hidden(true);b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog'),null);
+    const continuing=b.d.querySelector('#resume-pass').onclick();assert.equal(b.d.querySelector('#pause-dialog'),null);
     b.hidden(true);fixture.release();await Promise.all([starting,continuing]);assert.equal(b.h.running,false);
-    b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,true);await b.d.querySelector('#pause-dialog-continue').onclick();
-    assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.equal(b.h.running,true);assert.equal(b.h.session.phase,'transition');b.close();
-    console.log('PASS: leaving during audio activation cannot restart the timer in the background, and the pause dialog closes on successful continuation');
+    b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog'),null);await b.d.querySelector('#resume-pass').onclick();
+    assert.equal(b.d.querySelector('#pause-dialog'),null);assert.equal(b.h.running,true);assert.equal(b.h.session.phase,'transition');b.close();
+    console.log('PASS: leaving during audio activation cannot restart the timer in the background, and the ring resumes without a dialog');
   }
   {
     const b=boot();b.click('start');
     assert.ok(b.d.querySelector('.session-table'));assert.ok(b.d.querySelector('.daily-counter').closest('details.session-options'));
     b.click('go');assert.equal(b.d.querySelector('#digits').hidden,false);assert.equal(b.d.querySelector('#digits').textContent,'1');assert.ok(b.d.querySelector('.ring').classList.contains('is-preparing'));
-    assert.equal(b.d.querySelector('#pause').tagName,'BUTTON');assert.equal(b.d.querySelector('#session-controls').textContent,'');
-    b.advance(1000);assert.equal(b.d.querySelector('.ring').classList.contains('is-preparing'),false);
+    assert.equal(b.d.querySelector('.ring').dataset.state,'automatic-pause');assert.equal(b.d.querySelector('#pause').tagName,'BUTTON');assert.equal(b.d.querySelector('#session-controls').textContent,'');
+    b.advance(1000);assert.equal(b.d.querySelector('.ring').classList.contains('is-preparing'),false);assert.equal(b.d.querySelector('.ring').dataset.state,'active');
     b.advance(1000);assert.equal(b.d.querySelector('#digits').textContent,'3');assert.equal(b.d.querySelector('#digits').hidden,false);
     b.advance(999);assert.equal(b.d.querySelector('#digits').textContent,'3');b.advance(1);assert.equal(b.d.querySelector('#digits').textContent,'3');b.close();
     const state=fresh();for(const seconds of [3,30]){
@@ -166,23 +166,23 @@ async function main(){
   }
   {
     const b=boot();b.click('start');b.click('go');b.advance(1000);b.advance(400);b.click('pause');
-    assert.equal(b.d.querySelector('#pause-dialog').open,true);assert.equal(b.h.running,false);const remaining=b.h.remaining,time=b.h.passTime();
+    assert.equal(b.d.querySelector('#pause-dialog'),null);assert.equal(b.h.running,false);assert.equal(b.d.querySelector('.ring').dataset.state,'paused');assert.ok(b.d.querySelector('.ring').classList.contains('is-paused'));assert.equal(b.d.querySelector('#session-controls').textContent,'');const remaining=b.h.remaining,time=b.h.passTime();
     b.advance(60000);assert.equal(b.h.remaining,remaining);assert.equal(b.h.passTime(),time);
-    b.click('pause-dialog-continue');assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.equal(b.h.running,true);assert.equal(b.d.querySelector('#notice').hidden,true);b.close();
-    console.log('PASS: manual pause uses a lightbox and continuation closes it without a persistent banner or elapsed pause time');
+    b.click('resume-pass');assert.equal(b.d.querySelector('#pause-dialog'),null);assert.equal(b.h.running,true);assert.equal(b.d.querySelector('#notice').hidden,true);b.close();
+    console.log('PASS: red ring pauses without a dialog or separate control and resumes the exact remaining time');
   }
   {
-    const b=boot();b.click('start');b.click('go');b.advance(1000);b.hidden(true);assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.equal(b.h.running,false);
-    b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,true);assert.ok(b.d.querySelector('#pause-message').textContent.includes('lämnade appen'));assert.equal(b.d.querySelector('#notice').hidden,true);
-    b.click('pause-dialog-wait');assert.equal(b.d.querySelector('#pause-dialog').open,false);b.advance(60000);assert.equal(b.h.running,false);
-    b.hidden(true);b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog').open,false);b.click('resume-pass');assert.equal(b.h.running,true);b.close();
-    console.log('PASS: returning from background shows a dismissible lightbox; staying paused never restarts the exercise');
+    const b=boot();b.click('start');b.click('go');b.advance(1000);b.hidden(true);assert.equal(b.d.querySelector('#pause-dialog'),null);assert.equal(b.h.running,false);
+    b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog'),null);assert.equal(b.d.querySelector('.ring').dataset.state,'paused');assert.equal(b.d.querySelector('#notice').hidden,true);
+    assert.equal(b.d.querySelector('#pause-dialog'),null);b.advance(60000);assert.equal(b.h.running,false);
+    b.hidden(true);b.hidden(false);assert.equal(b.d.querySelector('#pause-dialog'),null);b.click('resume-pass');assert.equal(b.h.running,true);b.close();
+    console.log('PASS: returning from background leaves a red paused ring and never restarts automatically');
   }
   {
     const b=boot();b.click('start');b.click('go');b.advance(1000);b.fail(true);b.click('pause');assert.ok(b.d.querySelector('#notice').textContent.includes('kunde inte sparas'));
-    b.click('pause-dialog-continue');assert.equal(b.d.querySelector('#pause-dialog').open,false);assert.ok(b.d.querySelector('#notice').textContent.includes('kunde inte sparas'));b.close();
-    const c=boot();c.click('start');c.click('go');c.click('enlarge-image');assert.equal(c.d.querySelector('#image-dialog').open,true);assert.equal(c.d.querySelector('#pause-dialog').open,false);c.close();
-    console.log('PASS: pause lightbox does not clear storage warnings or interfere with image enlargement');
+    b.click('resume-pass');assert.equal(b.d.querySelector('#pause-dialog'),null);assert.ok(b.d.querySelector('#notice').textContent.includes('kunde inte sparas'));b.close();
+    const c=boot();c.click('start');c.click('go');c.click('enlarge-image');assert.equal(c.d.querySelector('#image-dialog').open,true);assert.equal(c.d.querySelector('#pause-dialog'),null);c.close();
+    console.log('PASS: ring controls retain storage warnings and allow image enlargement');
   }
   {
     const setup=fresh(),raw={version:1,session:{settings:setup.settings,index:2,rep:10,phase:'exerciseEnd',started:new Date().toISOString()},duration:3,remaining:3000,elapsedMs:1000};
@@ -192,7 +192,7 @@ async function main(){
     const saved=b.draft();assert.equal(JSON.parse(saved).remaining,2000);b.advance(30000);assert.equal(b.h.session.index,2);
     const restored=boot({draft:saved});restored.click('resume-saved');restored.click('resume-pass');restored.advance(1999);assert.equal(restored.h.session.index,2);
     restored.advance(1);assert.equal(restored.h.session.index,3);assert.equal(restored.h.running,false);
-    assert.equal(restored.d.querySelector('h1').textContent,'Vadstretch med rakt ben');assert.equal(restored.d.querySelector('#go').textContent,'Starta övningen');
+    assert.equal(restored.d.querySelector('h1').textContent,'Vadstretch med rakt ben');assert.equal(restored.d.querySelector('#go').getAttribute('aria-label'),'Starta övningen');
     restored.click('go');const text=restored.d.querySelector('#phase').textContent;assert.equal(restored.d.querySelector('#digits').textContent,'45');
     restored.advance(4999);assert.equal(restored.h.session.phase,'transition');assert.equal(restored.d.querySelector('#phase').textContent,text);
     restored.advance(1);assert.equal(restored.h.session.phase,'hold');assert.equal(restored.d.querySelector('#digits').textContent,'45');restored.close();b.close();

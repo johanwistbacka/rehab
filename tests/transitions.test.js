@@ -13,7 +13,7 @@ function boot(index=0){
   const ctx=vm.createContext({preparationSeconds,dayKey,sessionCompletionDate,session,remaining:0,duration:0,deadline:0,running:false,lastSecond:-1,timer:null,passPaused:false,soundAction:0,audioPreparing:false,
     performance:{now:()=>now},setInterval:()=>1,clearInterval(){},startClock(){},stopClock(){},cancelSoundTest(){},release(){},
     persistDraft(){},rememberCompletedExercises(){},renderSession(){},beep(){},step:()=>session.steps[session.index],
-    $:()=>({style:{setProperty(){}},classList:{toggle(){}},textContent:''}),window:{scrollTo(){}},
+    $:()=>({style:{setProperty(){}},classList:{toggle(){}},setAttribute(){},textContent:''}),window:{scrollTo(){}},
   });
   vm.runInContext(source.slice(source.indexOf('function shortSetRest('),source.indexOf('function renderSession('))+timerCode,ctx);
   return {ctx,advance(ms){now+=ms;ctx.tick()}};
