@@ -77,7 +77,20 @@ async function main(){
     const visible=image.querySelector('img');b.advance(3000);assert.equal(pending.length,1);pending.shift().reject();await new Promise(resolve=>setImmediate(resolve));
     assert.equal(visible.isConnected,true);assert.equal(pending.length,1);assert.ok(pending[0].img.src.includes('/illustrations/'));
     pending.shift().reject();await new Promise(resolve=>setImmediate(resolve));assert.equal(visible.isConnected,true);assert.equal(image.querySelector('.pose-incoming'),null);
+    b.click('pause');assert.equal(pending.length,1);pending.shift().resolve();await new Promise(resolve=>setImmediate(resolve));assert.ok(image.querySelector('.pose-incoming'));assert.equal(image.pendingPoseKey,null);assert.equal(image.visiblePoseKey,'0:1');
     b.close();console.log('PASS: unchanged decoded images stay connected; slow decoding and failed sources never remove the last visible pose or alter exercise timing');
+  }
+
+  {
+    const b=boot();b.w.matchMedia=()=>({matches:false});let decodes=0;
+    b.w.HTMLImageElement.prototype.decode=function(){decodes++;return this.ownerDocument===b.d?Promise.resolve():Promise.reject(Error('Inactive image document'))};
+    b.click('start');b.click('go');b.advance(1000);b.advance(1000);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(decodes,1);assert.equal(b.d.querySelector('.pose-incoming').getAttribute('aria-label'),'Tåhävningar: Sänk hälarna');
+    assert.equal(b.d.querySelector('.pose-incoming img').ownerDocument,b.d);
+    b.d.querySelector('.pose-incoming').dispatchEvent(new b.w.Event('animationend'));
+    b.w.matchMedia=()=>({matches:true});b.advance(1000);b.advance(3000);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(b.d.querySelector('#enlarge-image .pose-frames').getAttribute('aria-label'),'Tåhävningar: Upp på tå');assert.equal(b.d.querySelectorAll('#enlarge-image .pose-image').length,1);assert.equal(decodes,2);b.close();
+    console.log('PASS: images decode in the active document rather than inert template content; repeated pose changes and reduced motion actually update the image');
   }
 
   const {fresh}=await import('../dist/model.js');

@@ -352,16 +352,21 @@ function syncSessionAttributes(live,next){
   for(const attr of next.attributes)if(live.getAttribute(attr.name)!==attr.value)live.setAttribute(attr.name,attr.value);
 }
 function updateSessionImage(live,next){
-  const same=live.dataset.image===next.dataset.image&&live.dataset.pose===next.dataset.pose;
+  const key=`${next.dataset.image}:${next.dataset.pose}`;
+  live.visiblePoseKey??=`${live.dataset.image}:${live.dataset.pose}`;
   syncSessionAttributes(live,next);
-  if(same)return;
-  const incoming=next.querySelector('.pose-frames'),version=(live.poseVersion??0)+1;
+  if(live.pendingPoseKey===key||(!live.pendingPoseKey&&live.visiblePoseKey===key))return;
+  // Template content has an inert ownerDocument. Its images cannot reliably
+  // load/decode on iOS: import into the active document before decoding.
+  const incoming=document.importNode(next.querySelector('.pose-frames'),true),version=(live.poseVersion??0)+1;
+  live.pendingPoseKey=key;
   live.poseVersion=version;
   const show=()=>{
     if(!live.isConnected||live.poseVersion!==version)return;
+    live.visiblePoseKey=key;live.pendingPoseKey=null;
     const outgoing=live.querySelector('.pose-frames:not(.pose-outgoing)');
     live.querySelectorAll('.pose-outgoing').forEach(node=>node.remove());
-    if(!outgoing||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){live.replaceChildren(...next.childNodes);return}
+    if(!outgoing||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){live.replaceChildren(incoming);return}
     outgoing.classList.remove('pose-incoming');outgoing.classList.add('pose-outgoing');
     outgoing.setAttribute('aria-hidden','true');outgoing.removeAttribute('role');outgoing.removeAttribute('aria-label');
     incoming.classList.add('pose-incoming');live.append(incoming);
@@ -375,7 +380,10 @@ function updateSessionImage(live,next){
         img.src=illustrationPath(exercises[Number(next.dataset.image)]);img.style.width='100%';img.style.transform='none';img.classList.add('pose-fallback');
         await img.decode();
       }
-    })).then(show).catch(()=>{/* Keep the visible pose if both image sources fail. */});
+    })).then(show).catch(()=>{
+      // Keep the visible pose, but permit a later render to retry this target.
+      if(live.poseVersion===version)live.pendingPoseKey=null;
+    });
   }else show();
 }
 function syncSessionDOM(live,next){
